@@ -342,6 +342,7 @@ EOF
     printf 'pr-merge: posted Self-review attestation for %s on %s#%s\n' "${SR_HEAD:0:12}" "$REPO" "$PR" >&2
   fi
   read_status
+  draft_stop
 }
 
 if [ "$SELF_REVIEWED" = "1" ] && [ "$ACTION" = "request-review" ]; then

@@ -167,6 +167,28 @@ says  "reports merged" "745 merged (--merge)" "$out"
 check "merged once" "1" "$(merges)"
 says_not "no draft message" "it is a draft" "$(cat "$STUB_DIR/err")"
 
+# CodeRabbit on #534: the readback after the attestation is a gate read too.
+echo "case 6: --self-reviewed, the readback after the attestation shows a draft — exit 1 there"
+reset
+cat > "$STUB_DIR/status.1.json" <<'JSON'
+{
+  "repo": "o/r", "number": 745, "state": "OPEN", "draft": false,
+  "queue_active": false, "queue_entry": null,
+  "merge_methods": ["merge"], "cross_repository": false,
+  "author": "me", "author_is_bot": false, "headOid": "499b3ea8deadbeef", "self_review_on_head": false,
+  "next": {"action": "request-review", "reason": "review-required", "why": "no review on the current head", "method": "--merge"}
+}
+JSON
+st status.json wait "$DWHY" false null OPEN '"draft": true'
+run --self-reviewed --wait >/dev/null; rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "1" "$rc"
+check "two gate reads" "2" "$(gate_reads)"
+check "no sleep" "" "$(sleeps)"
+check "never merged" "0" "$(merges)"
+says  "the attestation was posted" "posted Self-review attestation" "$err"
+says  "names the draft" "not merging o/r#745 — it is a draft" "$err"
+
 echo "case 5: pr-status.sh without the draft field — read as not a draft"
 reset
 st status.json merge clean false null OPEN '"head": "feature/x", "base": "main"'
