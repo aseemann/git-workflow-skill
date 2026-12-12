@@ -98,6 +98,11 @@ if os.environ.get("PENDING_CHECK", "0") == "1":
 reviews = [{"author": {"login": "copilot-pull-request-reviewer"},
             "state": "COMMENTED", "commit": {"oid": head}, "body": b}
            for b in bodies]
+# EXTRA_REVIEWS_JSON: further reviews on the head, as
+# [{"author": ..., "state": ..., "body": ...}].
+reviews += [{"author": {"login": r["author"]}, "state": r["state"],
+             "commit": {"oid": head}, "body": r.get("body", "")}
+            for r in json.loads(os.environ.get("EXTRA_REVIEWS_JSON", "[]"))]
 requests = [{"requestedReviewer": {"login": r}}
             for r in json.loads(os.environ.get("REVIEW_REQUESTS_JSON", "[]"))]
 json.dump({"data": {"viewer": {"login": os.environ.get("VIEWER", author["login"])}, "repository": {
@@ -906,6 +911,29 @@ echo "case SR11: CHANGES_REQUESTED + attestation + quota — a human NO is a liv
 COMMENTS_JSON="$SR_MARKER" REVIEW_DECISION=CHANGES_REQUESTED make_stub
 plant_marker
 check "next.action" "request-review" "$(run_next)"
+
+echo "case SR12: an approval on the head opens the gate — the merge does not credit the attestation"
+# #531, from lufox-digital/t3x-rte_ckeditor_image#1013 at 3dc1557b: the
+# attestation was posted, then github-actions[bot] approved the head. The
+# approval opened the gate, and the merge text named the attestation.
+COMMENTS_JSON="$SR_MARKER" REVIEW_DECISION=APPROVED \
+  EXTRA_REVIEWS_JSON='[{"author": "github-actions", "state": "APPROVED"}]' make_stub
+plant_marker
+check "self_review_on_head" "true"  "$(run_flag self_review_on_head)"
+check "next.action"         "merge" "$(run_next)"
+case "$(run_flag 'next.why')" in
+    *"Self-review attestation"*)
+        echo "  FAIL the merge credits the attestation, not the approval"; fail=1 ;;
+    *)  echo "  ok   the merge does not credit the attestation" ;;
+esac
+# The other direction: without the approval the attestation is what opens it.
+COMMENTS_JSON="$SR_MARKER" REVIEW_DECISION=APPROVED make_stub
+plant_marker
+case "$(run_flag 'next.why')" in
+    *"rests on the Self-review attestation"*)
+        echo "  ok   without an approval the merge still names the attestation" ;;
+    *)  echo "  FAIL the attestation-only merge no longer names it"; fail=1 ;;
+esac
 
 # --- #280: a bot-authored PR cannot use the attestation, so the advice must ---
 # --- name the path that is open to a human instead.                        ---

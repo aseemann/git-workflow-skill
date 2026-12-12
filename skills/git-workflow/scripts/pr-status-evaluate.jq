@@ -1470,7 +1470,10 @@
              # arrive, and a review that simply was the authors own. Saying the
              # first where the second is true writes a false claim of an
              # unsatisfiable bot into permanent pull-request history.
-             why:(if $self_attested
+             # Only where no approval sits on the head: an approval satisfies the
+             # demand on its own, and crediting the attestation then names the
+             # wrong cause (#531).
+             why:(if $self_attested and $no_current_approval
                   then ("clean; the review gate rests on the Self-review attestation"
                         + " for \($s.headOid[0:8]) posted by the PR author"
                         + (if $s.self_review_url != null then " (\($s.self_review_url))" else "" end)
