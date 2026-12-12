@@ -935,6 +935,36 @@ case "$(run_flag 'next.why')" in
     *)  echo "  FAIL the attestation-only merge no longer names it"; fail=1 ;;
 esac
 
+echo "case SR13: a delivered review satisfies the demand — the merge does not credit the attestation"
+# Probe cases from #536: with the copilot_code_review ruleset a delivered
+# Copilot review on the head satisfies the demand; without the ruleset any
+# review on the head does, a COMMENTED one included.
+COMMENTS_JSON="$SR_MARKER" REVIEW_DECISION=APPROVED \
+  EXTRA_REVIEWS_JSON='[{"author": "copilot-pull-request-reviewer", "state": "COMMENTED", "body": "real review"}]' make_stub
+check "next.action (Copilot review)" "merge" "$(run_next)"
+case "$(run_flag 'next.why')" in
+    *"Self-review attestation"*)
+        echo "  FAIL the merge credits the attestation, not the Copilot review"; fail=1 ;;
+    *)  echo "  ok   the merge does not credit the attestation over a Copilot review" ;;
+esac
+COMMENTS_JSON="$SR_MARKER" RULES_JSON='[]' \
+  EXTRA_REVIEWS_JSON='[{"author": "alice", "state": "COMMENTED", "body": "looks fine"}]' make_stub
+check "next.action (COMMENTED, no ruleset)" "merge" "$(run_next)"
+case "$(run_flag 'next.why')" in
+    *"Self-review attestation"*)
+        echo "  FAIL the merge credits the attestation, not the COMMENTED review"; fail=1 ;;
+    *)  echo "  ok   the merge does not credit the attestation over a COMMENTED review" ;;
+esac
+# With the ruleset a COMMENTED human review does not satisfy the Copilot
+# demand, so there the attestation is still what opens the gate.
+COMMENTS_JSON="$SR_MARKER" \
+  EXTRA_REVIEWS_JSON='[{"author": "alice", "state": "COMMENTED", "body": "looks fine"}]' make_stub
+case "$(run_flag 'next.why')" in
+    *"rests on the Self-review attestation"*)
+        echo "  ok   with the ruleset a COMMENTED review leaves the attestation named" ;;
+    *)  echo "  FAIL with the ruleset the attestation is no longer named"; fail=1 ;;
+esac
+
 echo "case SR14: the host demands an approval or changes — the why names that, not the attestation"
 # #530 follow-up: under these decisions the attestation is inert, so advising
 # pr-merge.sh --self-reviewed (or calling the demand "not a host gate") sends

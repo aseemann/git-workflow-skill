@@ -1474,6 +1474,11 @@
              # demand on its own, and crediting the attestation then names the
              # wrong cause (#531).
              why:(if $self_attested and $no_current_approval
+                     # A delivered review that satisfies the demand opened the
+                     # gate by itself: a Copilot review where the ruleset asks
+                     # for one, any review on the head where it does not.
+                     and (if $needs_copilot then ($s.has_copilot_review_on_head | not)
+                          else ($s.has_review_on_head | not) end)
                   then ("clean; the review gate rests on the Self-review attestation"
                         + " for \($s.headOid[0:8]) posted by the PR author"
                         + (if $s.self_review_url != null then " (\($s.self_review_url))" else "" end)
