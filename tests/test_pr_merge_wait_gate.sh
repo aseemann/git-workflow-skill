@@ -294,6 +294,18 @@ says  "names the step" "not merging o/r#745 — request-review" "$err"
 check "no comment, no user lookup" "" "$(calls)"
 says  "says to run the same command again" "--self-reviewed posted no attestation: request-review appeared while waiting on another head than the one this call started on, and the attestation is posted only for that start head. Run the same command again to post it for 77aa00ffbeef and merge." "$err"
 
+echo "case 13c: as 13b, but checks never settle — the --max-wait exit keeps the re-run advice"
+reset
+st status.1.json await-review "$RWHY"
+st status.json request-review "no review on the head"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true, "checks_settled": false/; s/"headOid": "499b3ea8deadbeef"/"headOid": "77aa00ffbeefcafe"/' "$STUB_DIR/status.json"
+out=$(run --wait --self-reviewed --interval 20 --max-wait 40); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "1" "$rc"
+says  "names the timeout" "still request-review" "$err"
+check "no comment, no user lookup" "" "$(calls)"
+says  "says to run the same command again" "Run the same command again to post it for 77aa00ffbeef and merge." "$err"
+
 echo "case 14: --self-reviewed --wait, request-review the author may not satisfy appears while waiting — no re-run advice"
 reset
 st status.1.json await-review "$RWHY"

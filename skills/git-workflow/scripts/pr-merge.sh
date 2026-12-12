@@ -564,6 +564,18 @@ cr_draft_note() {
     "$REPO" "$PR" "$PR" "$REPO" >&2
 }
 
+# rerun_advice: after a wait, a request-review on another head than the one
+# the call started on gets no attestation (see above); say that the same
+# command, run again, posts it. Used by both exits that end such a wait: the
+# refusal below and the --max-wait exit, which request-review reaches while
+# the checks have not settled.
+rerun_advice() {
+  if [[ "$WAIT" = "1" && "$GATE_WAITED" = "1" ]] && self_review_due other; then
+    printf 'pr-merge: --self-reviewed posted no attestation: request-review appeared while waiting on another head than the one this call started on, and the attestation is posted only for that start head. Run the same command again to post it for %s and merge.\n' \
+      "$(printf '%s' "$STATUS" | jq -r '(.headOid // "") | .[0:12]' 2>/dev/null)" >&2
+  fi
+}
+
 gate_waitable() {
   is_waiting "$ACTION" && return 0
   checks_unsettled_review && return 0
@@ -743,6 +755,7 @@ if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "t
   fi
   if gate_waitable && [ "$INQUEUE" != "true" ]; then
     printf 'pr-merge: not merging %s#%s — still %s: %s after %ss\n' "$REPO" "$PR" "$ACTION" "$WHY" "$WAIT_MAX" >&2
+    rerun_advice
     exit 1
   fi
 fi
@@ -766,10 +779,7 @@ if [ "$ACTION" != "merge" ]; then
   # needs the same command again. Only where a re-run can attest: a reason
   # --self-reviewed accepts, and a caller who is the PR's human author (the
   # checks above refuse the rest).
-  if [[ "$WAIT" = "1" && "$GATE_WAITED" = "1" ]] && self_review_due other; then
-    printf 'pr-merge: --self-reviewed posted no attestation: request-review appeared while waiting on another head than the one this call started on, and the attestation is posted only for that start head. Run the same command again to post it for %s and merge.\n' \
-      "$(printf '%s' "$STATUS" | jq -r '(.headOid // "") | .[0:12]' 2>/dev/null)" >&2
-  fi
+  rerun_advice
   exit 1
 fi
 
