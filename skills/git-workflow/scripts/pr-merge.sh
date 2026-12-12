@@ -89,7 +89,8 @@
 #
 # Exit codes: 0 merged (or queued) AND confirmed by reading the PR back.
 # With --wait, 0 also when the PR merged while the gate was being waited for.
-# 1 the gate is shut and nothing was attempted; with --wait also: the gate
+# 1 the gate is shut and nothing was attempted, the pull request is a draft
+# (reported at the first read that shows it, also with --wait); with --wait also: the gate
 # turned to a step that is not a waiting one (request-review once the checks
 # have settled), it still answered a waiting step when --max-wait ran out,
 # the entry left the queue unmerged, or was still queued when --max-wait ran
@@ -226,6 +227,7 @@ read_status() {
       (.state // "-"),
       (.merge_methods|join(",")),
       (.cross_repository|tostring),
+      ((.draft // false)|tostring),
       (.head // ""),
       (.base // "")
     ] | @tsv'); then
@@ -233,7 +235,7 @@ read_status() {
     die "pr-status.sh returned unexpected JSON"
   fi
 
-  IFS=$'\t' read -r a w r p q iq ps m c h b <<EOF
+  IFS=$'\t' read -r a w r p q iq ps m c d h b <<EOF
 $fields
 EOF
   if [ -z "$a" ] || [ -z "$r" ] || [ -z "$p" ]; then
@@ -241,10 +243,28 @@ EOF
     die "pr-status.sh returned no action"
   fi
   STATUS=$st; ACTION=$a; WHY=$w; REPO=$r; PR=$p; QUEUE=$q; INQUEUE=$iq
-  PRSTATE=$ps; METHODS=$m; CROSS=$c; HEADREF=$h; BASEREF=$b
+  PRSTATE=$ps; METHODS=$m; CROSS=$c; DRAFT=$d; HEADREF=$h; BASEREF=$b
+}
+
+# A draft is never merged, whatever its checks do. pr-status.sh answers wait for
+# a draft while a check runs, so that --watch stays quiet (#228); --wait used to
+# take that wait at its word and sat out every check before it reported the draft
+# (lufox-digital/retro-skill#331 and lufox-digital/typo3-docs-skill#213 on
+# 2026-12-12). Stop at the first read that shows a draft, before anything is
+# posted.
+draft_stop() {
+  [ "$DRAFT" = "true" ] || return 0
+  if [ "$REQUEST_CR" = "1" ]; then
+    printf 'pr-merge: --request-coderabbit: %s#%s is a draft, and CodeRabbit does not review drafts — no @coderabbitai review posted.\n' \
+      "$REPO" "$PR" >&2
+  fi
+  printf 'pr-merge: not merging %s#%s — it is a draft. Mark it ready (gh pr ready %s --repo %s) and run this again.\n' \
+    "$REPO" "$PR" "$PR" "$REPO" >&2
+  exit 1
 }
 
 read_status
+draft_stop
 
 # --self-reviewed clears a review demand that the author may satisfy in person.
 # Two refusals qualify: `review-required`, where the policy wants a review and
@@ -740,7 +760,7 @@ if [ "$WAIT" = "1" ] && [ "$DRY" != "1" ] && gate_waitable && [ "$INQUEUE" != "t
     sleep "$step"
     WAITED=$((WAITED + step))
     GATE_WAITED=1
-    if read_status soft; then gate_ok=1; cr_read; cr_draft_note; else gate_ok=0; fi
+    if read_status soft; then gate_ok=1; draft_stop; cr_read; cr_draft_note; else gate_ok=0; fi
     if [ "$gate_ok" = "1" ] && [ "$SR_MID" = "0" ] && self_review_due same; then
       SR_MID=1
       printf 'pr-merge: request-review appeared while waiting on %s, the head this call started on — attesting the self-review\n' \
