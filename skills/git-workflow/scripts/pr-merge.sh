@@ -551,7 +551,7 @@ EOF
 # for the same step. Only an explicit false holds: a status without the field
 # keeps the old answer (exit 1).
 checks_unsettled_review() {
-  [ "$ACTION" = "request-review" ] || return 1
+  [[ "$ACTION" = "request-review" ]] || return 1
   printf '%s' "$STATUS" | jq -e '.checks_settled == false' >/dev/null 2>&1
 }
 
