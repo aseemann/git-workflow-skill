@@ -630,7 +630,9 @@ the branch rules want an approval, which no comment supplies, and under
 attestation in both states, so `--self-reviewed` posts nothing there and names
 what is missing: an approval from someone other than the author, or an answer
 to the requested changes (#530). The call then goes on as without the flag;
-with `--wait` it keeps waiting for that approval.
+with `--wait` it keeps waiting for that approval. The `request-review` line of
+`pr-status.sh` names the same demand there instead of advising the
+attestation; its `next.reason` is unchanged.
 
 The one thing still worth waiting for is a bot review actually in flight: a
 pending Copilot request keeps the attestation inert and the ladder answers

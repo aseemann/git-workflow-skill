@@ -935,6 +935,30 @@ case "$(run_flag 'next.why')" in
     *)  echo "  FAIL the attestation-only merge no longer names it"; fail=1 ;;
 esac
 
+echo "case SR14: the host demands an approval or changes — the why names that, not the attestation"
+# #530 follow-up: under these decisions the attestation is inert, so advising
+# pr-merge.sh --self-reviewed (or calling the demand "not a host gate") sends
+# the author to a path that posts nothing. next.reason stays as it was.
+for spec in "REVIEW_REQUIRED|nowall|review-required|a host approval is missing" \
+            "REVIEW_REQUIRED|wall|bot-review-unsatisfiable|a host approval is missing" \
+            "CHANGES_REQUESTED|nowall|review-required|changes were requested" \
+            "CHANGES_REQUESTED|wall|bot-review-unsatisfiable|changes were requested"; do
+    IFS='|' read -r rd wall reason phrase <<<"$spec"
+    for rules in ruleset none; do
+        if [ "$rules" = none ]; then RULES_JSON='[]' REVIEW_DECISION=$rd make_stub
+        else REVIEW_DECISION=$rd make_stub; fi
+        [ "$wall" = wall ] && plant_marker
+        w=$(run_flag 'next.why')
+        check "$rd $wall $rules: next.action" "request-review" "$(run_next)"
+        check "$rd $wall $rules: next.reason" "$reason" "$(run_flag 'next.reason')"
+        case "$w" in *"$phrase"*) echo "  ok   $rd $wall $rules: names it" ;;
+            *) echo "  FAIL $rd $wall $rules: why does not say '$phrase'"; fail=1 ;; esac
+        case "$w" in *"--self-reviewed"*|*"not a host gate"*)
+            echo "  FAIL $rd $wall $rules: why still recommends the attestation"; fail=1 ;;
+            *) echo "  ok   $rd $wall $rules: no attestation advice" ;; esac
+    done
+done
+
 # --- #280: a bot-authored PR cannot use the attestation, so the advice must ---
 # --- name the path that is open to a human instead.                        ---
 APPROVE_CMD="gh pr review 1 --repo o/r --approve"
