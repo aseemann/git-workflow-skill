@@ -78,7 +78,8 @@ Earlier versions counted 500 words over the whole file, frontmatter included.
 This repository sat at 499 of those 500 words and left a script out of
 `SKILL.md` rather than spend fourteen words on it. The local hook
 `Build/hooks/pre-commit`, which `.envrc` enables, runs the same
-`.pre-commit-config.yaml` hooks, so it enforces this budget too.
+`.pre-commit-config.yaml` hooks when `pre-commit` is installed, so it
+enforces this budget too. Without `pre-commit` it lets the commit through.
 
 When the body grows past the warning, move detail into an existing reference
 and keep the capability: a reader who cannot see that a script exists will not
