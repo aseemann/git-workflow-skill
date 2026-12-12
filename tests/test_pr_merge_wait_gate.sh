@@ -294,6 +294,18 @@ says  "names the step" "not merging o/r#745 — request-review" "$err"
 check "no comment, no user lookup" "" "$(calls)"
 says  "says to run the same command again" "--self-reviewed posted no attestation: request-review appeared while waiting on another head than the one this call started on, and the attestation is posted only for that start head. Run the same command again to post it for 77aa00ffbeef and merge." "$err"
 
+echo "case 13c: as 13b, but checks never settle — the --max-wait exit keeps the re-run advice"
+reset
+st status.1.json await-review "$RWHY"
+st status.json request-review "no review on the head"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true, "checks_settled": false/; s/"headOid": "499b3ea8deadbeef"/"headOid": "77aa00ffbeefcafe"/' "$STUB_DIR/status.json"
+out=$(run --wait --self-reviewed --interval 20 --max-wait 40); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "1" "$rc"
+says  "names the timeout" "still request-review" "$err"
+check "no comment, no user lookup" "" "$(calls)"
+says  "says to run the same command again" "Run the same command again to post it for 77aa00ffbeef and merge." "$err"
+
 echo "case 14: --self-reviewed --wait, request-review the author may not satisfy appears while waiting — no re-run advice"
 reset
 st status.1.json await-review "$RWHY"
@@ -338,6 +350,82 @@ sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatis
 out=$(run --wait --self-reviewed); rc=$?
 check "exit code" "1" "$rc"
 says_not "no re-run advice" "Run the same command again" "$(cat "$STUB_DIR/err")"
+
+# request-review while the checks have not settled is not the caller's step
+# yet: pr-status.sh --watch holds on it for the same reason. Reproduction of
+# lufox-digital/t3x-rte_ckeditor_image#1013: the attestation was posted on the
+# first read, the host still demanded an approval (REVIEW_REQUIRED), and the
+# approval a workflow posts after the checks pass was still to come; --wait
+# exited 1 at once and the caller had to poll by hand.
+SRWHY='no review on the current head (499b3ea8) — do not merge unreviewed. Copilot is OUT OF REVIEW QUOTA'
+
+echo "case 19: request-review while checks are not settled — keeps waiting, merges when the gate turns to merge"
+reset
+st status.1.json request-review "$SRWHY" false null OPEN '"checks_settled": false'
+st status.2.json request-review "$SRWHY" false null OPEN '"checks_settled": false'
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main", "checks_settled": true'
+pr graphql.json MERGED false
+out=$(run --wait); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "0" "$rc"
+says  "reports merged" "745 merged (--merge)" "$out"
+check "three gate reads" "3" "$(gate_reads)"
+check "slept twice" "20 20" "$(sleeps)"
+check "merged once" "1" "$(merges)"
+says  "logs the waiting step" "waiting on o/r#745 — request-review: $SRWHY" "$err"
+
+echo "case 19b: #1013 — --self-reviewed --wait attests on the first read, then waits out the checks and merges"
+reset
+st status.1.json request-review "$SRWHY" false null OPEN '"checks_settled": false, "viewer_is_author": true'
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/' "$STUB_DIR/status.1.json"
+st status.2.json request-review "$SRWHY" false null OPEN '"checks_settled": false, "viewer_is_author": true, "self_review_on_head": true'
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/' "$STUB_DIR/status.2.json"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main", "checks_settled": true, "self_review_on_head": true'
+pr graphql.json MERGED false
+out=$(run --wait --self-reviewed); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "0" "$rc"
+says  "reports merged" "745 merged (--merge)" "$out"
+check "attestation posted once" "1" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+check "merged once" "1" "$(merges)"
+check "three gate reads" "3" "$(gate_reads)"
+
+echo "case 20: request-review with the checks settled — exit 1 at once, as before"
+reset
+st status.json request-review "$SRWHY" false null OPEN '"checks_settled": true'
+out=$(run --wait); rc=$?
+check "exit code" "1" "$rc"
+check "one gate read" "1" "$(gate_reads)"
+check "no sleep" "" "$(sleeps)"
+check "nothing merged" "0" "$(merges)"
+says  "names the step" "not merging o/r#745 — request-review: $SRWHY" "$(cat "$STUB_DIR/err")"
+
+echo "case 20b: request-review held while checks run, still request-review once they settle — exit 1"
+reset
+st status.1.json request-review "$SRWHY" false null OPEN '"checks_settled": false'
+st status.json request-review "$SRWHY" false null OPEN '"checks_settled": true'
+out=$(run --wait); rc=$?
+check "exit code" "1" "$rc"
+check "two gate reads" "2" "$(gate_reads)"
+check "slept once" "20" "$(sleeps)"
+check "nothing merged" "0" "$(merges)"
+says  "names the step" "not merging o/r#745 — request-review: $SRWHY" "$(cat "$STUB_DIR/err")"
+
+echo "case 20c: request-review while checks never settle — bounded by --max-wait, exit 1"
+reset
+st status.json request-review "$SRWHY" false null OPEN '"checks_settled": false'
+out=$(run --wait --interval 20 --max-wait 50); rc=$?
+check "exit code" "1" "$rc"
+check "sleeps 20 20 10" "20 20 10" "$(sleeps)"
+check "nothing merged" "0" "$(merges)"
+says  "names the timeout" "still request-review: $SRWHY after 50s" "$(cat "$STUB_DIR/err")"
+
+echo "case 20d: --dry-run --wait on request-review with unsettled checks — reports, does not wait"
+reset
+st status.json request-review "$SRWHY" false null OPEN '"checks_settled": false'
+out=$(run --wait --dry-run); rc=$?
+check "exit code" "1" "$rc"
+check "no sleep" "" "$(sleeps)"
 
 if [ "$fail" -eq 0 ]; then
     echo "all pass"

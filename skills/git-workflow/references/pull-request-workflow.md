@@ -124,10 +124,10 @@ of this skill still applies.
 
 It reads `pr-status.sh --json` and refuses unless `NEXT` is `merge`, printing
 the gate that is shut instead. With `--wait` it re-reads a waiting step
-(`wait`, `await-review`, `await-checks`, `await-capacity`) until it turns into
-`merge` or another step, and waits for a queue entry until it merges, within
-`--max-wait`; see `references/merge-gate-watcher.md` § *Watching a queued
-PR*. When it does merge it uses the method the repository allows and drops `--delete-branch` where a merge queue is active,
+(`wait`, `await-review`, `await-checks`, `await-capacity`, and `request-review`
+while the checks have not settled) until it turns into `merge` or another
+step, and waits for a queue entry until it merges, within `--max-wait`; see
+`references/merge-gate-watcher.md` § *Watching a queued PR*. When it does merge it uses the method the repository allows and drops `--delete-branch` where a merge queue is active,
 where the head branch lives in a fork (*Taking over a contributor's fork pull
 request* below), or where another open pull request is based on that branch
 (*Stacked PRs: retarget before you merge* below) — it asks
