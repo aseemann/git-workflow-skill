@@ -1,4 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: Lufox Digital GmbH
-"$(dirname "$0")/../Scripts/validate-skill.sh" "$(git rev-parse --show-toplevel)"
+#
+# .envrc points core.hooksPath at this directory, and with core.hooksPath set
+# "pre-commit install" refuses to install its own hook. So this hook runs the
+# hooks of .pre-commit-config.yaml on the staged files: the same validate-skill
+# and linters CI runs.
+if ! command -v pre-commit >/dev/null 2>&1; then
+  echo "pre-commit is not installed: the hooks of .pre-commit-config.yaml did not run. CI runs them." >&2
+  exit 0
+fi
+exec pre-commit run
