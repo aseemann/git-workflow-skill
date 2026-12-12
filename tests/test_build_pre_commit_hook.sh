@@ -15,10 +15,11 @@ SCRATCH=$(mktemp -d)
 trap 'rm -rf "$SCRATCH"' EXIT
 
 check() { # <description> <expected> <actual>
-  if [[ "$2" == "$3" ]]; then
-    printf 'ok   - %s\n' "$1"
+  local desc="$1" want="$2" got="$3"
+  if [[ "$got" == "$want" ]]; then
+    printf 'ok   - %s\n' "$desc"
   else
-    printf 'FAIL - %s\n       expected: %s\n       actual:   %s\n' "$1" "$2" "$3"
+    printf 'FAIL - %s\n       expected: %s\n       actual:   %s\n' "$desc" "$want" "$got"
     fail=1
   fi
 }
