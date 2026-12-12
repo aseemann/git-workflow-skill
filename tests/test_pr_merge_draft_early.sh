@@ -24,25 +24,29 @@ cp "$REAL" "$SCRIPT"
 
 fail=0
 check() { # check <name> <expected> <actual>
-    if [ "$2" = "$3" ]; then
-        echo "  ok   $1"
+    local name="$1" want="$2" got="$3"
+    if [[ "$want" = "$got" ]]; then
+        echo "  ok   $name"
     else
-        echo "  FAIL $1: expected '$2', got '$3'"
+        echo "  FAIL $name: expected '$want', got '$got'"
         fail=1
     fi
 }
 says() { # says <name> <pattern> <haystack>
-    case "$3" in
-        *"$2"*) echo "  ok   $1" ;;
-        *)      echo "  FAIL $1: output does not contain '$2'"; fail=1 ;;
+    local name="$1" pattern="$2" haystack="$3"
+    case "$haystack" in
+        *"$pattern"*) echo "  ok   $name" ;;
+        *)            echo "  FAIL $name: output does not contain '$pattern'"; fail=1 ;;
     esac
 }
 says_not() { # says_not <name> <pattern> <haystack>
-    case "$3" in
-        *"$2"*) echo "  FAIL $1: output wrongly contains '$2'"; fail=1 ;;
-        *)      echo "  ok   $1" ;;
+    local name="$1" pattern="$2" haystack="$3"
+    case "$haystack" in
+        *"$pattern"*) echo "  FAIL $name: output wrongly contains '$pattern'"; fail=1 ;;
+        *)            echo "  ok   $name" ;;
     esac
 }
+EXIT='exit code'
 
 # pr-status.sh stub. The n-th --json call answers status.<n>.json if it exists,
 # else status.json; status.<n>.fail makes the n-th read fail. Calls without
@@ -96,28 +100,29 @@ reset() {
 # head and base are left out on purpose: empty trailing fields must not shift
 # the queue fields read before them.
 st() {
-    local extra='"x": 0'
-    [ -z "${7:-}" ] || extra="$7"
-    cat > "$STUB_DIR/$1" <<JSON
+    local file="$1" action="$2" why="$3" queue="${4:-false}" entry="${5:-null}" state="${6:-OPEN}" extra='"x": 0'
+    [[ -z "${7:-}" ]] || extra="$7"
+    cat > "$STUB_DIR/$file" <<JSON
 {
-  "repo": "o/r", "number": 745, "state": "${6:-OPEN}",
-  "queue_active": ${4:-false}, "queue_entry": ${5:-null},
+  "repo": "o/r", "number": 745, "state": "$state",
+  "queue_active": $queue, "queue_entry": $entry,
   "merge_methods": ["merge", "rebase"], "cross_repository": false,
   "author": "me", "headOid": "499b3ea8deadbeef", $extra,
-  "next": {"action": "$2", "why": "$3", "method": "--merge"}
+  "next": {"action": "$action", "why": "$why", "method": "--merge"}
 }
 JSON
 }
 #   pr <file> <state> <isInMergeQueue>
 pr() {
-    cat > "$STUB_DIR/$1" <<JSON
-{"data":{"repository":{"pullRequest":{"state":"$2","isInMergeQueue":$3,"autoMergeRequest":null}}}}
+    local file="$1" state="$2" inq="$3"
+    cat > "$STUB_DIR/$file" <<JSON
+{"data":{"repository":{"pullRequest":{"state":"$state","isInMergeQueue":$inq,"autoMergeRequest":null}}}}
 JSON
 }
 
 run() { PATH="$STUB_DIR:$PATH" bash "$SCRIPT" -R o/r 745 "$@" 2>"$STUB_DIR/err"; }
-gate_reads() { if [ -f "$STUB_DIR/json.log" ]; then wc -l < "$STUB_DIR/json.log" | tr -d ' '; else echo 0; fi; }
-sleeps() { if [ -f "$STUB_DIR/sleep.log" ]; then tr '\n' ' ' < "$STUB_DIR/sleep.log" | sed 's/ $//'; fi; }
+gate_reads() { if [[ -f "$STUB_DIR/json.log" ]]; then wc -l < "$STUB_DIR/json.log" | tr -d ' '; else echo 0; fi; }
+sleeps() { if [[ -f "$STUB_DIR/sleep.log" ]]; then tr '\n' ' ' < "$STUB_DIR/sleep.log" | sed 's/ $//'; fi; }
 merges() { grep -c '^pr merge$' "$STUB_DIR/calls.log"; }
 calls() { tr '\n' ' ' < "$STUB_DIR/calls.log" | sed 's/ $//'; }
 
@@ -130,7 +135,7 @@ reset
 st status.json wait "$DWHY" false null OPEN '"draft": true'
 out=$(run --self-reviewed --wait --interval 120 --max-wait 4500); rc=$?
 err=$(cat "$STUB_DIR/err")
-check "exit code" "1" "$rc"
+check "$EXIT" "1" "$rc"
 check "one gate read" "1" "$(gate_reads)"
 check "no sleep" "" "$(sleeps)"
 check "no gh calls (no comment, no merge)" "" "$(calls)"
@@ -141,7 +146,7 @@ echo "case 2: settled draft without --wait — same message"
 reset
 st status.json ready 'draft — nothing running, mark ready when the work is done' false null OPEN '"draft": true'
 run >/dev/null; rc=$?
-check "exit code" "1" "$rc"
+check "$EXIT" "1" "$rc"
 says  "names the draft" "it is a draft" "$(cat "$STUB_DIR/err")"
 
 echo "case 3: turns back into a draft while waiting — exit 1 at that read"
@@ -150,7 +155,7 @@ st status.1.json wait "$CWHY" false null OPEN '"draft": false'
 st status.json wait "$DWHY" false null OPEN '"draft": true'
 run --wait >/dev/null; rc=$?
 err=$(cat "$STUB_DIR/err")
-check "exit code" "1" "$rc"
+check "$EXIT" "1" "$rc"
 check "two gate reads" "2" "$(gate_reads)"
 check "one sleep" "20" "$(sleeps)"
 check "never merged" "0" "$(merges)"
@@ -162,7 +167,7 @@ st status.1.json wait "$CWHY" false null OPEN '"draft": false'
 st status.json merge clean false null OPEN '"draft": false, "head": "feature/x", "base": "main"'
 pr graphql.json MERGED false
 out=$(run --wait); rc=$?
-check "exit code" "0" "$rc"
+check "$EXIT" "0" "$rc"
 says  "reports merged" "745 merged (--merge)" "$out"
 check "merged once" "1" "$(merges)"
 says_not "no draft message" "it is a draft" "$(cat "$STUB_DIR/err")"
@@ -182,7 +187,7 @@ JSON
 st status.json wait "$DWHY" false null OPEN '"draft": true'
 run --self-reviewed --wait >/dev/null; rc=$?
 err=$(cat "$STUB_DIR/err")
-check "exit code" "1" "$rc"
+check "$EXIT" "1" "$rc"
 check "two gate reads" "2" "$(gate_reads)"
 check "no sleep" "" "$(sleeps)"
 check "never merged" "0" "$(merges)"
@@ -194,7 +199,7 @@ reset
 st status.json merge clean false null OPEN '"head": "feature/x", "base": "main"'
 pr graphql.json MERGED false
 run >/dev/null; rc=$?
-check "exit code" "0" "$rc"
+check "$EXIT" "0" "$rc"
 check "merged once" "1" "$(merges)"
 
 exit "$fail"

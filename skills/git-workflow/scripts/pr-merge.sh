@@ -253,8 +253,8 @@ EOF
 # 2026-12-12). Stop at the first read that shows a draft, before anything is
 # posted.
 draft_stop() {
-  [ "$DRAFT" = "true" ] || return 0
-  if [ "$REQUEST_CR" = "1" ]; then
+  [[ "$DRAFT" = "true" ]] || return 0
+  if [[ "$REQUEST_CR" = "1" ]]; then
     printf 'pr-merge: --request-coderabbit: %s#%s is a draft, and CodeRabbit does not review drafts — no @coderabbitai review posted.\n' \
       "$REPO" "$PR" >&2
   fi
