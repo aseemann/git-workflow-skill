@@ -301,6 +301,9 @@ EOF
     CHANGES_REQUESTED)
       printf 'pr-merge: --self-reviewed posted no attestation: changes were requested on %s#%s (reviewDecision CHANGES_REQUESTED), and the gate ignores the attestation until that review is answered\n' "$REPO" "$PR" >&2
       return 0 ;;
+    *)
+      # Any other decision (APPROVED, none): the checks below decide.
+      ;;
   esac
   # A bot-authored pull request can never satisfy the author check below, so
   # the generic refusal would send the operator looking for a way to become

@@ -975,9 +975,9 @@ for spec in "REVIEW_REQUIRED|nowall|review-required|a host approval is missing" 
             "CHANGES_REQUESTED|wall|bot-review-unsatisfiable|changes were requested"; do
     IFS='|' read -r rd wall reason phrase <<<"$spec"
     for rules in ruleset none; do
-        if [ "$rules" = none ]; then RULES_JSON='[]' REVIEW_DECISION=$rd make_stub
+        if [[ "$rules" = none ]]; then RULES_JSON='[]' REVIEW_DECISION=$rd make_stub
         else REVIEW_DECISION=$rd make_stub; fi
-        [ "$wall" = wall ] && plant_marker
+        [[ "$wall" = wall ]] && plant_marker
         w=$(run_flag 'next.why')
         check "$rd $wall $rules: next.action" "request-review" "$(run_next)"
         check "$rd $wall $rules: next.reason" "$reason" "$(run_flag 'next.reason')"
