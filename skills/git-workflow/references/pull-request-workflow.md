@@ -624,6 +624,14 @@ without the `copilot_code_review` ruleset unable to merge a reviewed pull
 request at all. What the policy demands is that somebody read the diff, and the
 author reading it is somebody.
 
+A host demand is a different thing. Under `reviewDecision` `REVIEW_REQUIRED`
+the branch rules want an approval, which no comment supplies, and under
+`CHANGES_REQUESTED` a reviewer has said no. `pr-status.sh` ignores the
+attestation in both states, so `--self-reviewed` posts nothing there and names
+what is missing: an approval from someone other than the author, or an answer
+to the requested changes (#530). The call then goes on as without the flag;
+with `--wait` it keeps waiting for that approval.
+
 The one thing still worth waiting for is a bot review actually in flight: a
 pending Copilot request keeps the attestation inert and the ladder answers
 `await-review`, because requesting a reviewer commits you to waiting for its
