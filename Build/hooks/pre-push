@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: Lufox Digital GmbH
-"$(dirname "$0")/../Scripts/check-plugin-version.sh"
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+"$root/Build/Scripts/check-plugin-version.sh"
+exec "$root/skills/git-workflow/scripts/signing-preflight.sh" --check-push "$1"

@@ -69,6 +69,10 @@ description, merge only when the gate is open, clean up); only the commands chan
    setups, fetch explicitly (`git fetch origin <branch>:refs/remotes/origin/<branch>`)
    — `origin/*` may not auto-update and `--force-with-lease` then fails "stale info".
    Force-push only with `--force-with-lease`, never plain `--force`.
+   Before every push, including a rebase or a review fix, run
+   `"$SKILL/scripts/signing-preflight.sh" --check-range "origin/$BASE" HEAD`.
+   Inspect any missing signature or sign-off before publishing. Preserve
+   contributors' authorship and never attest for someone else.
 2. **Fix CI** — run the full local suite first (tests, type-check, linters/formatters
    as applicable) and fix everything locally; don't push half-fixes that re-trigger
    CI. For Python projects with ruff, run both `ruff format` and `ruff check` before

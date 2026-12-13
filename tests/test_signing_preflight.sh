@@ -164,6 +164,48 @@ before_head=$(git -C "$repo" rev-parse HEAD)
 "$SCRIPT" --repo "$repo" --config-only --quiet >/dev/null 2>&1
 check "--config-only leaves HEAD alone" "$before_head" "$(git -C "$repo" rev-parse HEAD)"
 
+# Check the actual branch range, even when HEAD is a different branch.
+repo=$(new_repo outgoing)
+git -C "$repo" commit -q --allow-empty -S -s -m "chore: base"
+base=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" commit -q --allow-empty -S -s -m "chore: first"
+good=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" commit -q --allow-empty -S -m "chore: wrong signer" \
+    -m "Signed-off-by: Another Person <another@example.org>"
+git -C "$repo" commit -q --allow-empty -S -s -m "chore: clean tip"
+"$SCRIPT" --repo "$repo" --check-range "$base" "$good" --quiet
+check "a signed range with matching sign-off passes" 0 "$?"
+"$SCRIPT" --repo "$repo" --check-range "$base" HEAD --quiet
+check "a clean tip cannot hide the wrong author's trailer" 1 "$?"
+"$SCRIPT" --repo "$repo" --check-range missing HEAD --quiet 2>/dev/null
+check "an unknown range is not an empty range" 3 "$?"
+git -C "$repo" commit -q --allow-empty --no-gpg-sign -s -m "chore: unsigned"
+"$SCRIPT" --repo "$repo" --check-range HEAD~1 HEAD --quiet
+check "DCO alone cannot replace a signature" 1 "$?"
+git -C "$repo" commit -q --allow-empty -S -m "chore: no DCO"
+"$SCRIPT" --repo "$repo" --check-range HEAD~1 HEAD --quiet
+check "a signed commit still needs DCO" 1 "$?"
+git -C "$repo" commit -q --allow-empty -S -s -m "chore: co-signed" \
+    -m "Signed-off-by: Another Person <another@example.org>"
+"$SCRIPT" --repo "$repo" --check-range HEAD~1 HEAD --quiet
+check "another signer can retain a trailer" 0 "$?"
+git -C "$repo" commit -q --allow-empty -S -m "chore: repeated trailer" \
+    -m $'Signed-off-by: Probe User <probe@example.com>\nSigned-off-by: Probe User <probe@example.com>'
+"$SCRIPT" --repo "$repo" --check-range HEAD~1 HEAD --quiet
+check "duplicate author sign-offs fail" 1 "$?"
+zero=0000000000000000000000000000000000000000
+git -C "$repo" update-ref refs/remotes/origin/main "$base"
+printf 'refs/heads/good %s refs/heads/good %s\n' "$good" "$zero" |
+    "$SCRIPT" --repo "$repo" --check-push origin --quiet
+check "a new branch uses the pushed object rather than HEAD" 0 "$?"
+printf 'refs/heads/good %s refs/heads/good %s\nrefs/heads/bad %s refs/heads/bad %s\n' \
+    "$good" "$base" "$(git -C "$repo" rev-parse HEAD)" "$good" |
+    "$SCRIPT" --repo "$repo" --check-push origin --quiet
+check "a second ref with a missing sign-off blocks the push" 1 "$?"
+printf '(delete) %s refs/heads/topic %s\n' "$zero" "$base" |
+    "$SCRIPT" --repo "$repo" --check-push origin --quiet
+check "a deletion sends no commits" 0 "$?"
+
 # --- 9. checkpoint GW-17 uses the same rule as the script -------------------
 # The checkpoint runs inline in an assessed repository and cannot call this
 # script; the two must agree or the checkpoint becomes a second, drifting

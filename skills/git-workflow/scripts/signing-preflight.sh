@@ -17,15 +17,20 @@
 # it commits on a throwaway branch through a temporary index and removes both.
 #
 # Usage: signing-preflight.sh [--config-only] [--check-commit <rev>]
+#                             [--check-range <base> <tip> | --check-push <remote>]
 #                             [--repo <dir>] [--quiet]
 #
 #   (default)         probe: prove that `git commit -S` signs, here, now
 #   --config-only     report the signing config without creating a commit
 #   --check-commit    report whether an existing commit carries a signature
 #
+#   --check-range     require a signature header and one author sign-off on
+#                     every commit in base..tip, without changing the checkout
+#   --check-push      apply that check to branch updates on pre-push stdin
+#
 # Exit codes:
 #   0  READY / signed
-#   1  NOT READY / unsigned — no signature, or the commit aborted with hooks
+#   1  NOT READY / missing DCO / unsigned — no signature, or the commit aborted with hooks
 #                     already ruled out by the --no-verify retry
 #   2  INCONCLUSIVE — --config-only cannot answer from the config alone
 #   3  USAGE        — not a git repository / bad arguments
@@ -70,11 +75,20 @@ CONFIG_ONLY=0
 QUIET=0
 REPO_DIR="."
 CHECK_REV=""
+RANGE_BASE=""
+RANGE_TIP=""
+PUSH_REMOTE=""
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --config-only)  CONFIG_ONLY=1 ;;
         --check-commit) shift; CHECK_REV="${1:-}" ;;
+        --check-range)
+            [[ -n "${2:-}" && -n "${3:-}" ]] || exit 3
+            RANGE_BASE="$2"; RANGE_TIP="$3"; shift 2 ;;
+        --check-push)
+            [[ -n "${2:-}" ]] || exit 3
+            PUSH_REMOTE="$2"; shift ;;
         --quiet)        QUIET=1 ;;
         --repo)         shift; REPO_DIR="${1:-}" ;;
         --version) skill_version; exit 0 ;;
@@ -98,8 +112,49 @@ git rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git repository: $REPO_D
 # object, `^gpgsig` also matches a message *body* line that starts with
 # `gpgsig`, which reports an unsigned commit as signed.
 commit_carries_signature() {
-    git cat-file commit "$1" 2>/dev/null | sed -n '/^$/q;p' | grep -qE '^gpgsig(-sha256)? '
+    git cat-file commit "$1" 2>/dev/null | sed -n '1,/^$/p' | grep -E '^gpgsig(-sha256)? ' >/dev/null
 }
+
+# Resolve the endpoints before walking them. A failed walk must never look
+# like an empty push. Read raw authors so mailmap cannot rewrite the DCO.
+check_outgoing() {
+    local base="$1" tip="$2" commits oid author trailers failed=0
+    tip=$(git rev-parse --verify --end-of-options "${tip}^{commit}") || return 3
+    if [[ -n "$PUSH_REMOTE" && "$base" =~ ^0+$ ]]; then
+        # A new branch has no destination tip. Exclude only the history
+        # already known on this remote, not branches on other remotes.
+        commits=$(git rev-list "$tip" --not --remotes="$PUSH_REMOTE") || return 3
+    else
+        base=$(git rev-parse --verify --end-of-options "${base}^{commit}") || return 3
+        commits=$(git rev-list "$base..$tip") || return 3
+    fi
+    [[ -n "$commits" ]] || return 0
+    while IFS= read -r oid; do
+        if ! commit_carries_signature "$oid"; then
+            say "unsigned: $oid has no signature header"
+            failed=1
+        fi
+        author=$(git log -1 --no-show-signature --format='%an <%ae>' "$oid") || return 3
+        trailers=$(git log -1 --no-show-signature --format='%(trailers:key=Signed-off-by,valueonly)' "$oid") || return 3
+        if [[ $(grep -Fxc -- "$author" <<<"$trailers") != 1 ]]; then
+            say "DCO: $oid needs exactly one Signed-off-by matching its author"
+            failed=1
+        fi
+    done <<<"$commits"
+    return "$failed"
+}
+
+if [[ -n "$RANGE_BASE" ]]; then
+    check_outgoing "$RANGE_BASE" "$RANGE_TIP"
+    exit $?
+fi
+if [[ -n "$PUSH_REMOTE" ]]; then
+    while read -r _local_ref local_oid remote_ref remote_oid; do
+        [[ "$remote_ref" == refs/heads/* && ! "$local_oid" =~ ^0+$ ]] || continue
+        check_outgoing "$remote_oid" "$local_oid" || exit $?
+    done
+    exit 0
+fi
 
 if [ -n "$CHECK_REV" ]; then
     git rev-parse --verify --quiet "${CHECK_REV}^{commit}" >/dev/null \
