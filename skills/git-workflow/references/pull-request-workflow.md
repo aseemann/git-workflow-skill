@@ -4589,6 +4589,11 @@ If it still reads *Open*:
    both in order, "Autodetect manual merge is off" only after reading it off.
    Never close the PR by hand: it would be recorded as closed, not merged.
 
+Switching the setting on later does not mark an already merged PR by itself:
+it still read *Open* right after the switch and showed *Merged* after the next
+push to the base branch, which queues the check again (observed once on
+Forgejo, 2026-12-13). Read the PR again after the next push to the base branch.
+
 ### Repository merge settings live per repository
 
 - `app.ini` `[repository.pull-request]` only has `DEFAULT_MERGE_STYLE` and
