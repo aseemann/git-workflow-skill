@@ -60,6 +60,7 @@ make_status_json() {
   "author_is_bot": ${AUTHOR_IS_BOT:-false},
   "copilot_quota_exhausted": true, "copilot_error_count": 2,
   "self_review_on_head": $4,
+  "reviewDecision": "${REVIEW_DECISION:-}",
   "next": {"action": "$2", $reason_line "why": "$why", "method": "--merge"}
 }
 JSON
@@ -282,6 +283,50 @@ PR_AUTHOR="renovate[bot]" AUTHOR_IS_BOT=true \
 out=$(run); rc=$?
 check "exit code" "0" "$rc"
 says "merged" "559 merged (--merge)" "$out"
+
+# --- #530: under REVIEW_REQUIRED the host demands an approval, and pr-status
+# --- ignores the attestation in that state (case SR4c). Observed on
+# --- lufox-digital/t3x-rte_ckeditor_image#1013 at 3dc1557b: request-review with
+# --- reason bot-review-unsatisfiable, and the attestation was posted for nothing.
+echo "case 10: REVIEW_REQUIRED + --self-reviewed — no attestation, names the missing approval, exit 1"
+make_status_stub; make_gh; set_viewer_raw "the-author"
+REVIEW_DECISION=REVIEW_REQUIRED \
+  make_status_json status.1.json request-review bot-review-unsatisfiable false
+make_status_json status.2.json merge - true
+out=$(run --self-reviewed); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "1" "$rc"
+says "names the missing host approval" "posted no attestation: a host approval is missing" "$err"
+says "then the plain refusal" "not merging o/r#559 — request-review" "$err"
+if grep -q '^pr comment$' "$STUB_DIR/calls.log"; then
+    echo "  FAIL an attestation was posted that the gate ignores"; fail=1
+else
+    echo "  ok   no comment was posted"
+fi
+if grep -q '^pr merge$' "$STUB_DIR/calls.log"; then
+    echo "  FAIL merged without the approval"; fail=1
+else
+    echo "  ok   no merge"
+fi
+make_status_stub; make_gh; set_viewer_raw "the-author"
+REVIEW_DECISION=REVIEW_REQUIRED \
+  make_status_json status.1.json request-review review-required false
+out=$(run --self-reviewed --dry-run); rc=$?
+check "dry-run exit code" "1" "$rc"
+says_not "dry-run previews no posting" "would post the Self-review attestation" "$out"
+# CHANGES_REQUESTED: the same evaluator rule keeps the attestation inert.
+make_status_stub; make_gh; set_viewer_raw "the-author"
+REVIEW_DECISION=CHANGES_REQUESTED \
+  make_status_json status.1.json request-review review-required false
+out=$(run --self-reviewed); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "changes-requested exit code" "1" "$rc"
+says "names the requested changes" "changes were requested" "$err"
+if grep -q '^pr comment$' "$STUB_DIR/calls.log"; then
+    echo "  FAIL an attestation was posted over requested changes"; fail=1
+else
+    echo "  ok   no comment was posted over requested changes"
+fi
 
 if [ "$fail" -eq 0 ]; then
     echo "all pass"

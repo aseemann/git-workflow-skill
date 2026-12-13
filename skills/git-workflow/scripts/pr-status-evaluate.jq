@@ -1470,7 +1470,15 @@
              # arrive, and a review that simply was the authors own. Saying the
              # first where the second is true writes a false claim of an
              # unsatisfiable bot into permanent pull-request history.
-             why:(if $self_attested
+             # Only where no approval sits on the head: an approval satisfies the
+             # demand on its own, and crediting the attestation then names the
+             # wrong cause (#531).
+             why:(if $self_attested and $no_current_approval
+                     # A delivered review that satisfies the demand opened the
+                     # gate by itself: a Copilot review where the ruleset asks
+                     # for one, any review on the head where it does not.
+                     and (if $needs_copilot then ($s.has_copilot_review_on_head | not)
+                          else ($s.has_review_on_head | not) end)
                   then ("clean; the review gate rests on the Self-review attestation"
                         + " for \($s.headOid[0:8]) posted by the PR author"
                         + (if $s.self_review_url != null then " (\($s.self_review_url))" else "" end)
@@ -1579,6 +1587,26 @@
                                   + ($idle|map("gh run rerun \(.) --repo \($s.repo) --failed")|join(" && "))
                              end)
                           ] | join("; ")))
+      else . end
+    # Under these two review decisions pr-status ignores the attestation (see
+    # $self_attested) and pr-merge.sh --self-reviewed posts nothing, but the
+    # review rungs still stamp a reason the flag accepts and advise it. The
+    # why names the demand that actually stands instead (#530); the reason is
+    # kept, so callers dispatching on it are unchanged.
+    | if .next.action == "request-review"
+         and ((.next.reason // "") | IN("review-required", "bot-review-unsatisfiable"))
+         and ($s.reviewDecision | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED")) then
+        .next.why = ($unreviewed
+          + (if $s.reviewDecision == "REVIEW_REQUIRED"
+             then "a host approval is missing (reviewDecision REVIEW_REQUIRED): the branch rules"
+                  + " require an approval on \($s.headOid[0:8]), which neither the Self-review"
+                  + " attestation nor a Copilot review supplies. Someone other than the author has"
+                  + " to approve it"
+             else "changes were requested (reviewDecision CHANGES_REQUESTED): answer that review"
+                  + " — push a fix and get it re-approved, or have it dismissed; the Self-review"
+                  + " attestation does not override it" end)
+          + (if $s.copilot_quota_exhausted then ". Copilot is out of review quota as well" else "" end)
+          + (if $s.checks_settled then "" else " (CI is NOT settled yet: \($s.checks.pending) pending)" end))
       else . end
     # Structural blockers named beside whatever rung won. A review action sits
     # above every CI rung, so on a BLOCKED pull request it used to be the only

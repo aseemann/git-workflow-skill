@@ -390,6 +390,33 @@ check "attestation posted once" "1" "$(grep -c '^pr comment$' "$STUB_DIR/calls.l
 check "merged once" "1" "$(merges)"
 check "three gate reads" "3" "$(gate_reads)"
 
+echo "case 19c: #530 — as 19b under REVIEW_REQUIRED: no attestation, waits for the approval, merges"
+# The host demanded an approval, which the attestation cannot supply, so
+# nothing is posted; the workflow approval lands after the checks and the
+# wait merges on it.
+reset
+st status.1.json request-review "$SRWHY" false null OPEN '"checks_settled": false, "viewer_is_author": true, "reviewDecision": "REVIEW_REQUIRED"'
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/' "$STUB_DIR/status.1.json"
+cp "$STUB_DIR/status.1.json" "$STUB_DIR/status.2.json"
+st status.json merge clean false null OPEN '"head": "feature/x", "base": "main", "checks_settled": true, "reviewDecision": "APPROVED"'
+pr graphql.json MERGED false
+out=$(run --wait --self-reviewed); rc=$?
+err=$(cat "$STUB_DIR/err")
+check "exit code" "0" "$rc"
+says  "reports merged" "745 merged (--merge)" "$out"
+check "no attestation posted" "0" "$(grep -c '^pr comment$' "$STUB_DIR/calls.log")"
+check "merged once" "1" "$(merges)"
+says  "names the missing approval" "posted no attestation: a host approval is missing on o/r#745" "$err"
+
+echo "case 19d: #530 — request-review on a new head under REVIEW_REQUIRED — no re-run advice"
+reset
+st status.1.json await-review "$RWHY"
+st status.json request-review "no review on the head"
+sed -i 's/"method": "--merge"/"method": "--merge", "reason": "bot-review-unsatisfiable"/; s/"author": "me"/"author": "me", "viewer_is_author": true, "reviewDecision": "REVIEW_REQUIRED"/; s/"headOid": "499b3ea8deadbeef"/"headOid": "77aa00ffbeefcafe"/' "$STUB_DIR/status.json"
+out=$(run --wait --self-reviewed); rc=$?
+check "exit code" "1" "$rc"
+says_not "no re-run advice" "Run the same command again" "$(cat "$STUB_DIR/err")"
+
 echo "case 20: request-review with the checks settled — exit 1 at once, as before"
 reset
 st status.json request-review "$SRWHY" false null OPEN '"checks_settled": true'

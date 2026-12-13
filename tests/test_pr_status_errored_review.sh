@@ -98,6 +98,11 @@ if os.environ.get("PENDING_CHECK", "0") == "1":
 reviews = [{"author": {"login": "copilot-pull-request-reviewer"},
             "state": "COMMENTED", "commit": {"oid": head}, "body": b}
            for b in bodies]
+# EXTRA_REVIEWS_JSON: further reviews on the head, as
+# [{"author": ..., "state": ..., "body": ...}].
+reviews += [{"author": {"login": r["author"]}, "state": r["state"],
+             "commit": {"oid": head}, "body": r.get("body", "")}
+            for r in json.loads(os.environ.get("EXTRA_REVIEWS_JSON", "[]"))]
 requests = [{"requestedReviewer": {"login": r}}
             for r in json.loads(os.environ.get("REVIEW_REQUESTS_JSON", "[]"))]
 json.dump({"data": {"viewer": {"login": os.environ.get("VIEWER", author["login"])}, "repository": {
@@ -906,6 +911,83 @@ echo "case SR11: CHANGES_REQUESTED + attestation + quota — a human NO is a liv
 COMMENTS_JSON="$SR_MARKER" REVIEW_DECISION=CHANGES_REQUESTED make_stub
 plant_marker
 check "next.action" "request-review" "$(run_next)"
+
+echo "case SR12: an approval on the head opens the gate — the merge does not credit the attestation"
+# #531, from lufox-digital/t3x-rte_ckeditor_image#1013 at 3dc1557b: the
+# attestation was posted, then github-actions[bot] approved the head. The
+# approval opened the gate, and the merge text named the attestation.
+COMMENTS_JSON="$SR_MARKER" REVIEW_DECISION=APPROVED \
+  EXTRA_REVIEWS_JSON='[{"author": "github-actions", "state": "APPROVED"}]' make_stub
+plant_marker
+check "self_review_on_head" "true"  "$(run_flag self_review_on_head)"
+check "next.action"         "merge" "$(run_next)"
+case "$(run_flag 'next.why')" in
+    *"Self-review attestation"*)
+        echo "  FAIL the merge credits the attestation, not the approval"; fail=1 ;;
+    *)  echo "  ok   the merge does not credit the attestation" ;;
+esac
+# The other direction: without the approval the attestation is what opens it.
+COMMENTS_JSON="$SR_MARKER" REVIEW_DECISION=APPROVED make_stub
+plant_marker
+case "$(run_flag 'next.why')" in
+    *"rests on the Self-review attestation"*)
+        echo "  ok   without an approval the merge still names the attestation" ;;
+    *)  echo "  FAIL the attestation-only merge no longer names it"; fail=1 ;;
+esac
+
+echo "case SR13: a delivered review satisfies the demand — the merge does not credit the attestation"
+# Probe cases from #536: with the copilot_code_review ruleset a delivered
+# Copilot review on the head satisfies the demand; without the ruleset any
+# review on the head does, a COMMENTED one included.
+COMMENTS_JSON="$SR_MARKER" REVIEW_DECISION=APPROVED \
+  EXTRA_REVIEWS_JSON='[{"author": "copilot-pull-request-reviewer", "state": "COMMENTED", "body": "real review"}]' make_stub
+check "next.action (Copilot review)" "merge" "$(run_next)"
+case "$(run_flag 'next.why')" in
+    *"Self-review attestation"*)
+        echo "  FAIL the merge credits the attestation, not the Copilot review"; fail=1 ;;
+    *)  echo "  ok   the merge does not credit the attestation over a Copilot review" ;;
+esac
+COMMENTS_JSON="$SR_MARKER" RULES_JSON='[]' \
+  EXTRA_REVIEWS_JSON='[{"author": "alice", "state": "COMMENTED", "body": "looks fine"}]' make_stub
+check "next.action (COMMENTED, no ruleset)" "merge" "$(run_next)"
+case "$(run_flag 'next.why')" in
+    *"Self-review attestation"*)
+        echo "  FAIL the merge credits the attestation, not the COMMENTED review"; fail=1 ;;
+    *)  echo "  ok   the merge does not credit the attestation over a COMMENTED review" ;;
+esac
+# With the ruleset a COMMENTED human review does not satisfy the Copilot
+# demand, so there the attestation is still what opens the gate.
+COMMENTS_JSON="$SR_MARKER" \
+  EXTRA_REVIEWS_JSON='[{"author": "alice", "state": "COMMENTED", "body": "looks fine"}]' make_stub
+case "$(run_flag 'next.why')" in
+    *"rests on the Self-review attestation"*)
+        echo "  ok   with the ruleset a COMMENTED review leaves the attestation named" ;;
+    *)  echo "  FAIL with the ruleset the attestation is no longer named"; fail=1 ;;
+esac
+
+echo "case SR14: the host demands an approval or changes — the why names that, not the attestation"
+# #530 follow-up: under these decisions the attestation is inert, so advising
+# pr-merge.sh --self-reviewed (or calling the demand "not a host gate") sends
+# the author to a path that posts nothing. next.reason stays as it was.
+for spec in "REVIEW_REQUIRED|nowall|review-required|a host approval is missing" \
+            "REVIEW_REQUIRED|wall|bot-review-unsatisfiable|a host approval is missing" \
+            "CHANGES_REQUESTED|nowall|review-required|changes were requested" \
+            "CHANGES_REQUESTED|wall|bot-review-unsatisfiable|changes were requested"; do
+    IFS='|' read -r rd wall reason phrase <<<"$spec"
+    for rules in ruleset none; do
+        if [[ "$rules" = none ]]; then RULES_JSON='[]' REVIEW_DECISION=$rd make_stub
+        else REVIEW_DECISION=$rd make_stub; fi
+        [[ "$wall" = wall ]] && plant_marker
+        w=$(run_flag 'next.why')
+        check "$rd $wall $rules: next.action" "request-review" "$(run_next)"
+        check "$rd $wall $rules: next.reason" "$reason" "$(run_flag 'next.reason')"
+        case "$w" in *"$phrase"*) echo "  ok   $rd $wall $rules: names it" ;;
+            *) echo "  FAIL $rd $wall $rules: why does not say '$phrase'"; fail=1 ;; esac
+        case "$w" in *"--self-reviewed"*|*"not a host gate"*)
+            echo "  FAIL $rd $wall $rules: why still recommends the attestation"; fail=1 ;;
+            *) echo "  ok   $rd $wall $rules: no attestation advice" ;; esac
+    done
+done
 
 # --- #280: a bot-authored PR cannot use the attestation, so the advice must ---
 # --- name the path that is open to a human instead.                        ---

@@ -292,9 +292,10 @@ self_review_attest() {
     [ (.next.reason // "-"),
       ((.self_review_on_head // false)|tostring),
       (.headOid // ""), (.author // ""),
-      ((.author_is_bot // false)|tostring)
+      ((.author_is_bot // false)|tostring),
+      (.reviewDecision // "" | if . == "" then "-" else . end)
     ] | @tsv') || die "pr-status.sh returned unexpected JSON"
-  IFS=$'\t' read -r SR_REASON SR_HAVE SR_HEAD SR_AUTHOR SR_AUTHOR_BOT <<EOF
+  IFS=$'\t' read -r SR_REASON SR_HAVE SR_HEAD SR_AUTHOR SR_AUTHOR_BOT SR_DECISION <<EOF
 $SR_FIELDS
 EOF
   # Keyed on the reason the REFUSING BRANCH stamped, never re-derived from the
@@ -307,6 +308,22 @@ EOF
     review-required|bot-review-unsatisfiable) ;;
     *)
       die "--self-reviewed refused: this request-review is not one the author may satisfy in person (reason: $SR_REASON) — a live review path exists, use it" ;;
+  esac
+  # pr-status.sh keeps the attestation inert under these two review decisions
+  # (see $self_attested), while its request-review still carries a reason
+  # accepted above. Posting would leave a permanent comment the gate ignores
+  # (#530). Not a refusal: under --wait the approval can still arrive (a
+  # workflow that approves after the checks pass), and the wait goes on.
+  case "$SR_DECISION" in
+    REVIEW_REQUIRED)
+      printf 'pr-merge: --self-reviewed posted no attestation: a host approval is missing on %s#%s (reviewDecision REVIEW_REQUIRED), and the gate ignores the attestation until someone other than the author approves the head\n' "$REPO" "$PR" >&2
+      return 0 ;;
+    CHANGES_REQUESTED)
+      printf 'pr-merge: --self-reviewed posted no attestation: changes were requested on %s#%s (reviewDecision CHANGES_REQUESTED), and the gate ignores the attestation until that review is answered\n' "$REPO" "$PR" >&2
+      return 0 ;;
+    *)
+      # Any other decision (APPROVED, none): the checks below decide.
+      ;;
   esac
   # A bot-authored pull request can never satisfy the author check below, so
   # the generic refusal would send the operator looking for a way to become
@@ -591,7 +608,10 @@ cr_draft_note() {
 # refusal below and the --max-wait exit, which request-review reaches while
 # the checks have not settled.
 rerun_advice() {
-  if [[ "$WAIT" = "1" && "$GATE_WAITED" = "1" ]] && self_review_due other; then
+  # A re-run posts nothing while the review decision keeps the attestation
+  # inert (see self_review_attest), so it is not offered then.
+  if [[ "$WAIT" = "1" && "$GATE_WAITED" = "1" ]] && self_review_due other \
+     && ! printf '%s' "$STATUS" | jq -e '(.reviewDecision // "") | IN("REVIEW_REQUIRED", "CHANGES_REQUESTED")' >/dev/null 2>&1; then
     printf 'pr-merge: --self-reviewed posted no attestation: request-review appeared while waiting on another head than the one this call started on, and the attestation is posted only for that start head. Run the same command again to post it for %s and merge.\n' \
       "$(printf '%s' "$STATUS" | jq -r '(.headOid // "") | .[0:12]' 2>/dev/null)" >&2
   fi
