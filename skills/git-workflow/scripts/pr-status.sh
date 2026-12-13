@@ -717,8 +717,10 @@ list_threads() {
     seen+=("$cursor")
   done
   rm -f "$err"
-  jq -e --argjson total "$total" 'length == $total' <<<"$all" >/dev/null || {
-    printf 'pr-status: read fewer review threads than %s#%s reports\n' "$REPO" "$PR" >&2
+  jq -e --argjson total "$total" '
+    length == $total and all(.[]; (.id | type == "string" and length > 0))
+    and (unique_by(.id) | length) == $total' <<<"$all" >/dev/null || {
+    printf 'pr-status: incomplete or overlapping review threads for %s#%s\n' "$REPO" "$PR" >&2
     return 1
   }
   if [[ "${1:-}" == status ]]; then
@@ -736,7 +738,8 @@ complete_threads() {
   if jq -e '.data.repository.pullRequest.reviewThreads |
       .totalCount != null and .totalCount != (.nodes | length)' <<<"$g" >/dev/null; then
     all=$(list_threads status) || return 1
-    g=$(printf '%s\n' "$g" "$all" | jq -cn 'input as $g | input as $all | $g
+    g=$(printf '%s\n' "$g" "$all" | jq -cen 'input as $g | input as $all | $g
+      | select(.data.repository.pullRequest.reviewThreads.totalCount == ($all | length))
       | .data.repository.pullRequest.reviewThreads.nodes = $all') || return 1
   fi
   ids=$(jq -r '.data.repository.pullRequest.reviewThreads.nodes[]?
@@ -757,7 +760,9 @@ complete_threads() {
         | (map(.totalCount) | unique) as $counts
         | [.[].nodes[]] | select($counts == [length] and (unique_by(.databaseId) | length) == length)' \
           <<<"$pages") || return 1
-      g=$(printf '%s\n' "$g" "$notes" | jq -cn --arg id "$id" 'input as $g | input as $notes | $g
+      g=$(printf '%s\n' "$g" "$notes" | jq -cen --arg id "$id" 'input as $g | input as $notes | $g
+        | select(any(.data.repository.pullRequest.reviewThreads.nodes[];
+            .id == $id and .comments.totalCount == ($notes | length)))
         | (.data.repository.pullRequest.reviewThreads.nodes[] | select(.id == $id).comments.nodes) = $notes') || return 1
     done <<<"$ids"
   fi

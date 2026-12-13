@@ -245,6 +245,13 @@ check "a reply alone cannot resolve an open thread" "resolve-threads" "$(action)
 update_pr '.reviewThreads.nodes[0] |= (.isResolved=true | .comments={totalCount:1,nodes:[{author:{login:"author"}}]})'
 check "authors need not reply to their own note" "merge" "$(action)"
 
+no_verdict() {
+    local rc=0 output
+    output=$(PATH="$STUB_DIR:$PATH" "$SCRIPT" -R o/r 1 --json 2>/dev/null) || rc=$?
+    check "$1 fails closed" "2" "$rc"
+    check "$1 returns no verdict" "" "$output"
+}
+
 echo "Read threads and replies beyond the initial window"
 update_pr '.reviewThreads.nodes[0].comments.nodes[0].author.login="reviewer" |
     .reviewThreads.nodes[0].comments.totalCount=2'
@@ -254,12 +261,17 @@ cat > "$STUB_DIR/replies.json" <<'JSON'
 JSON
 check "a direct answer from a later page counts" "merge" "$(action)"
 printf '%s\n' '[]' > "$STUB_DIR/replies.json"
-if action >/dev/null; then echo "  FAIL a truncated reply feed gave a verdict"; fail=1; fi
+no_verdict "a truncated reply feed"
+printf '%s\n' '[{"data":{"node":{"comments":{"totalCount":1,"nodes":[{"databaseId":1}]}}}}]' > "$STUB_DIR/replies.json"
+no_verdict "a reply count that changed after the initial snapshot"
 update_pr '.reviewThreads.nodes[0].comments.totalCount=1 |
     .reviewThreads.pageInfo={hasNextPage:false,endCursor:null}'
 cp "$STUB_DIR/graphql.json" "$STUB_DIR/threads.json"
 update_pr '.reviewThreads.nodes=[]'
 check "a missing initial thread is recovered and gates" "address-comments" "$(action)"
+
+update_pr '.reviewThreads.totalCount=2'
+no_verdict "a thread count that changed after the initial snapshot"
 
 echo "A clean rollup is not an instruction to arm auto-merge"
 COMMENTS_JSON='[]' make_stub

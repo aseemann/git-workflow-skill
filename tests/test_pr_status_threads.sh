@@ -202,6 +202,14 @@ contains "counts both pages" "2 unresolved thread(s) on o/r#7" "$out"
 contains "page one is listed" "thread T_P1" "$out"
 contains "page two is listed" "thread T_P2" "$out"
 
+echo "case 3b: duplicate IDs across pages cannot replace a missing thread"
+reset_pages
+page 1 true c1 2 "[$(thread T_DUP true false a.sh 1 1 alice 'first page')]"
+page c1 false c2 2 "[$(thread T_DUP true false a.sh 1 1 alice 'first page')]"
+rc=0; out=$(run 2>/dev/null) || rc=$?
+check "reject overlapping pages" "2" "$rc"
+check "no misleading count" "" "$out"
+
 echo "case 4: a failing gh call exits non-zero and prints no count"
 reset_pages
 page 1 false "" 0 "[]"
