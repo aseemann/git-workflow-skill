@@ -211,8 +211,9 @@ verification result to establish validity. Never sign off on another person's
 behalf.
 
 This repository's `Build/hooks/pre-push` also runs `--check-push` on Git's
-ref updates. A new branch excludes commits reachable from that remote's
-tracking refs. Fetch first so the comparison uses current history. A missing
+ref updates. Both new and rebased branches exclude history reachable
+from that remote's tracking refs. Run `git fetch --prune <remote>` first so
+the comparison uses current history. A missing
 old tip fails the check. Deleting a branch sends no commits.
 
 **Why explicit `-S`.** Git honors `commit.gpgsign=true` only when the configuration is actually loaded. Subprocess environments (CI runners, some IDEs, tools that set their own `$HOME` or scrub env) can miss the global config — and without the config, git doesn't even *try* to sign. Git records the commit as unsigned with no error, because from its perspective signing was never requested. Explicit `-S` pins the requirement to the invocation: now git *always* attempts to sign, and if the signing agent (gpg-agent, or ssh-agent when using `gpg.format=ssh`) or its pinentry prompt is unreachable, the commit aborts noisily. You find out now, not when branch protection rejects the push later.

@@ -119,15 +119,20 @@ commit_carries_signature() {
 # like an empty push. Read raw authors so mailmap cannot rewrite the DCO.
 check_outgoing() {
     local base="$1" tip="$2" commits oid author trailers failed=0
+    local -a exclude=()
+    # Inspect the original objects sent over the wire, even when a local
+    # replacement changes the log, the signature or the parent chain.
+    local -x GIT_NO_REPLACE_OBJECTS=1
     tip=$(git rev-parse --verify --end-of-options "${tip}^{commit}") || return 3
-    if [[ -n "$PUSH_REMOTE" && "$base" =~ ^0+$ ]]; then
-        # A new branch has no destination tip. Exclude only the history
-        # already known on this remote, not branches on other remotes.
-        commits=$(git rev-list "$tip" --not --remotes="$PUSH_REMOTE") || return 3
-    else
+    if [[ -z "$PUSH_REMOTE" || ! "$base" =~ ^0+$ ]]; then
         base=$(git rev-parse --verify --end-of-options "${base}^{commit}") || return 3
-        commits=$(git rev-list "$base..$tip") || return 3
+        exclude+=("^$base")
     fi
+    if [[ -n "$PUSH_REMOTE" ]]; then
+        # A rebase can introduce upstream commits on an existing branch.
+        exclude+=(--not --remotes="$PUSH_REMOTE")
+    fi
+    commits=$(git rev-list "$tip" "${exclude[@]}") || return 3
     [[ -n "$commits" ]] || return 0
     while IFS= read -r oid; do
         if ! commit_carries_signature "$oid"; then

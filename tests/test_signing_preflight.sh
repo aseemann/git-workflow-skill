@@ -206,6 +206,20 @@ printf '(delete) %s refs/heads/topic %s\n' "$zero" "$base" |
     "$SCRIPT" --repo "$repo" --check-push origin --quiet
 check "a deletion sends no commits" 0 "$?"
 
+# A rebased branch includes upstream commits that are already at the
+# destination. Only the new topic commits belong to the push.
+git -C "$repo" checkout -q -b rebased "$base"
+git -C "$repo" commit -q --allow-empty --no-gpg-sign -m "chore: upstream"
+upstream=$(git -C "$repo" rev-parse HEAD)
+git -C "$repo" update-ref refs/remotes/origin/main "$upstream"
+git -C "$repo" commit -q --allow-empty -S -s -m "chore: rebased"
+printf 'refs/heads/topic %s refs/heads/topic %s\n' "$(git -C "$repo" rev-parse HEAD)" "$good" |
+    "$SCRIPT" --repo "$repo" --check-push origin --quiet
+check "a rebase excludes upstream commits already on this remote" 0 "$?"
+git -C "$repo" replace "$upstream" "$good"
+"$SCRIPT" --repo "$repo" --check-range "$base" "$upstream" --quiet
+check "a local replacement cannot stand in for the object being pushed" 1 "$?"
+
 # --- 9. checkpoint GW-17 uses the same rule as the script -------------------
 # The checkpoint runs inline in an assessed repository and cannot call this
 # script; the two must agree or the checkpoint becomes a second, drifting
