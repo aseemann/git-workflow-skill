@@ -50,6 +50,8 @@ make_stub() {
 for a in "\$@"; do
   case "\$a" in
     repos/*/rules/branches/*) cat "$STUB_DIR/rules.json"; exit 0 ;;
+    *ThreadReplies*) cat "$STUB_DIR/replies.json"; exit 0 ;;
+    *ReviewThreadsPage*) cat "$STUB_DIR/threads.json"; exit 0 ;;
   esac
 done
 cat "$STUB_DIR/graphql.json"
@@ -223,6 +225,49 @@ COMMENTS_JSON='[{"author":"LeoniePhiline","createdAt":"2026-10-27T10:00:00Z"},
 out="$(run)"
 check    "a newer third-party comment still gates" "address-comments" "$(action)"
 contains "and only that one is counted"            "1 unanswered (LeoniePhiline)" "$out"
+
+echo "Resolved reviews still need a reply in the thread"
+update_pr() {
+    jq ".data.repository.pullRequest |= ($1)" "$STUB_DIR/graphql.json" > "$STUB_DIR/updated.json"
+    cp "$STUB_DIR/updated.json" "$STUB_DIR/graphql.json"
+}
+COMMENTS_JSON='[{"author":"author","createdAt":"2026-12-01T10:00:00Z"}]' make_stub
+update_pr '.reviewThreads = {totalCount:1,nodes:[{id:"thread1",isResolved:true,isOutdated:true,
+    comments:{totalCount:1,nodes:[{databaseId:42,author:{login:"reviewer"},path:"a.php"}]}}]}'
+check "resolution plus a top-level answer is insufficient" "address-comments" "$(action)"
+contains "a reply can target the printed thread" "thread1" "$(run)"
+update_pr '.reviewThreads.nodes[0].comments |= (.totalCount=2 | .nodes+=[{author:{login:"coderabbitai"}}])'
+check "a bot follow-up is not an answer" "address-comments" "$(action)"
+update_pr '.reviewThreads.nodes[0].comments |= (.totalCount=3 | .nodes+=[{author:{login:"author"}}])'
+check "an in-thread reply clears the gate" "merge" "$(action)"
+update_pr '.reviewThreads.nodes[0].isResolved=false'
+check "a reply alone cannot resolve an open thread" "resolve-threads" "$(action)"
+update_pr '.reviewThreads.nodes[0] |= (.isResolved=true | .comments={totalCount:1,nodes:[{author:{login:"author"}}]})'
+check "authors need not reply to their own note" "merge" "$(action)"
+
+echo "Read threads and replies beyond the initial window"
+update_pr '.reviewThreads.nodes[0].comments.nodes[0].author.login="reviewer" |
+    .reviewThreads.nodes[0].comments.totalCount=2'
+cat > "$STUB_DIR/replies.json" <<'JSON'
+[{"data":{"node":{"comments":{"totalCount":2,"nodes":[{"databaseId":1,"author":{"login":"reviewer"}}]}}}},
+ {"data":{"node":{"comments":{"totalCount":2,"nodes":[{"databaseId":2,"author":{"login":"author"}}]}}}}]
+JSON
+check "a direct answer from a later page counts" "merge" "$(action)"
+printf '%s\n' '[]' > "$STUB_DIR/replies.json"
+if action >/dev/null; then echo "  FAIL a truncated reply feed gave a verdict"; fail=1; fi
+update_pr '.reviewThreads.nodes[0].comments.totalCount=1 |
+    .reviewThreads.pageInfo={hasNextPage:false,endCursor:null}'
+cp "$STUB_DIR/graphql.json" "$STUB_DIR/threads.json"
+update_pr '.reviewThreads.nodes=[]'
+check "a missing initial thread is recovered and gates" "address-comments" "$(action)"
+
+echo "A clean rollup is not an instruction to arm auto-merge"
+COMMENTS_JSON='[]' make_stub
+update_pr '.reviewRequests.nodes=[{requestedReviewer:{login:"reviewer"}}]'
+check "an outstanding request on a clean PR still waits" "await-review" "$(action)"
+update_pr '.reviewRequests.nodes=[] | .commits.nodes[0].commit.statusCheckRollup.contexts.nodes +=
+    [{"__typename":"CheckRun","name":"optional","status":"IN_PROGRESS","conclusion":null}]'
+check "an optional check is still running" "wait" "$(action)"
 
 [ "$fail" = "0" ] && echo "All cases passed." || echo "FAILURES"
 exit "$fail"

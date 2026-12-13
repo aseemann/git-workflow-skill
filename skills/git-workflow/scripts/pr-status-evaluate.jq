@@ -271,6 +271,17 @@
     | (if $author_is_bot and $viewer != "" then [$viewer]
        elif $viewer != "" then [$author, $viewer]
        else [$author] end) as $responders
+    # Resolve and reply are separate mutations. A thread closed by the
+    # author still needs an answer there, even after its diff went stale.
+    | ([$p.reviewThreads.nodes[]?
+        | select(.isResolved == true)
+        | .comments.nodes as $notes
+        | select(($notes | length) > 0)
+        | select(($notes[0].author.login // "") | IN($responders[]) | not)
+        | select(any($notes[1:][]; (.author.login // "") | IN($responders[])) | not)
+        | {threadId:.id, commentId:$notes[0].databaseId,
+           author:$notes[0].author.login, path:$notes[0].path, outdated:.isOutdated}
+       ]) as $unanswered_threads
     | (([$p.comments.nodes[]? | select(.author.login | IN($responders[])) | .createdAt] | max) // "") as $responder_last_comment
     # An answer to review-body findings (see $review_body_findings) must be
     # about them. A comment that only asks a bot to review again
@@ -730,6 +741,7 @@
         commits_total: $commits_total,
         requested_reviewers: [$p.reviewRequests.nodes[]?.requestedReviewer|(.login // .slug)],
         unresolved_threads: ($unresolved|length),
+        unanswered_threads: $unanswered_threads,
         unanswered_comments: ($unanswered_comments|length),
         unanswered_human: ($unanswered_human|length),
         unanswered_by: ([$unanswered_comments[]|.author.login]|unique),
@@ -993,6 +1005,10 @@
          elif $s.unresolved_threads > 0 then
            {action:"resolve-threads", why:"\($s.unresolved_threads) unresolved review thread(s)",
             threads:$s.threads}
+         elif ($s.unanswered_threads|length) > 0 then
+           {action:"address-comments",
+            why:"\($s.unanswered_threads|length) resolved review thread(s) still need a direct reply",
+            threads:$s.unanswered_threads}
          # Below resolve-threads, which names a precise line and a thread id,
          # and above draft: a comment left unanswered is real work no matter
          # how the PR is parked. Human comments only — see $unanswered_human.
@@ -1453,6 +1469,12 @@
                  + (if ($s.checks.failing_other|length) > 0
                     then " — non-required red meanwhile: \($s.checks.failing_other|join(", ")); it decides nothing until the required ones conclude"
                     else "" end))}
+         # Even a CLEAN rollup can precede a requested review or an
+         # optional check. Do not hand pr-merge.sh a merge verdict yet.
+         elif $s.mergeState == "CLEAN" and ($s.requested_reviewers|length) > 0 then
+           {action:"await-review", why:"review requested from \($s.requested_reviewers|join(", "))"}
+         elif $s.mergeState == "CLEAN" and $s.checks.pending > 0 then
+           {action:"wait", why:"\($s.checks.pending) check(s) still running"}
          # Every failure rung above sits higher than merge; the not-started
          # fall-through is the one path that can arrive here with a red row.
          # GitHub does not report CLEAN with a red row, so this only guards an

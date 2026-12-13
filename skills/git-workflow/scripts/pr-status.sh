@@ -131,7 +131,7 @@
 #   viewer_permission viewer_is_contributor
 #   authorship_complete commits_read commits_total
 #   base head headOid cross_repository
-#   checks checks_settled threads unresolved_threads
+#   checks checks_settled threads unresolved_threads unanswered_threads
 #   unanswered_comments unanswered_human unanswered_by unanswered_urls
 #   body_freshness
 #   reviewDecision reviews_on_head has_review_on_head coderabbit_on_head
@@ -173,9 +173,13 @@
 # information only and never changes `next`; the prose rendering prints a
 # `body` line when `older_than_head` is true.
 #
+# `unanswered_threads` lists resolved GitHub threads without a direct
+# reply by the viewer or PR author. Entries have the same shape as `threads`.
+# The original comment alone never counts as a reply.
+#
 # `review_body_findings` lists each CodeRabbit review whose body carries
 # findings outside any thread ("Additional comments: N", "Outside diff range
-# comments (N)"): {author, review_id, commit, url, submitted_at, count,
+# comments (N)", "### Outside the diff (N)"): {author, review_id, commit, url, submitted_at, count,
 # sections, answered}. An unanswered entry (no comment by the author or the
 # viewer after the review) makes NEXT address-comments.
 #
@@ -513,8 +517,8 @@ collect_raw() {
           databaseId url submittedAt } }
         reviewRequests(first:20){ nodes{ requestedReviewer{
           ... on User{login} ... on Bot{login} ... on Team{slug} } } }
-        reviewThreads(first:100){ nodes{ id isResolved isOutdated
-          comments(first:1){ nodes{ databaseId author{login} path } } } }
+        reviewThreads(first:100){ totalCount nodes{ id isResolved isOutdated
+          comments(first:100){ totalCount nodes{ databaseId author{login} path } } } }
         # One unsigned commit anywhere on the branch shuts a required_signatures
         # ruleset, and GitHub surfaces that only as mergeStateStatus BLOCKED —
         # no red check, nothing in the rollup. Without this the tool can only
@@ -659,19 +663,20 @@ complete_reviews() {
 }
 
 # ------------------------------------------------------------ --threads -----
-# A query of its own rather than the status read above: that one carries no
-# comment body and no line, stops at the first 100 threads, and runs on every
-# --watch poll, which should not pay for thread bodies it never prints.
+# The display reads the first comment body. A paginated status read only
+# needs authors, paths and IDs, like the first page in collect().
 collect_threads_page() {
   local cursor="${1:-}" args=()
   [[ -z "$cursor" ]] || args=(-f cursor="$cursor")
+  local limit=1 bodies=true
+  if [[ "${2:-}" == status ]]; then limit=100; bodies=false; fi
   # shellcheck disable=SC2016  # These are GraphQL variables.
-  gh_graphql -f owner="$OWNER" -f name="$NAME" -F pr="$PR" ${args[@]+"${args[@]}"} -f query='
-  query ReviewThreadsPage($owner:String!,$name:String!,$pr:Int!,$cursor:String){
+  gh_graphql -F limit="$limit" -F bodies="$bodies" -f owner="$OWNER" -f name="$NAME" -F pr="$PR" ${args[@]+"${args[@]}"} -f query='
+  query ReviewThreadsPage($owner:String!,$name:String!,$pr:Int!,$cursor:String,$limit:Int!,$bodies:Boolean!){
     repository(owner:$owner,name:$name){ pullRequest(number:$pr){
       reviewThreads(first:100,after:$cursor){ totalCount pageInfo{ hasNextPage endCursor }
         nodes{ id isResolved isOutdated path line originalLine
-          comments(first:1){ nodes{ author{ login } body } } } }
+          comments(first:$limit){ totalCount nodes{ databaseId author{login} path body @include(if:$bodies) } } } }
     } }
   }'
 }
@@ -689,7 +694,7 @@ list_threads() {
              and (.pageInfo.hasNextPage | type == "boolean"))'
   err=$(mktemp) || return 1
   while :; do
-    page=$(collect_threads_page "$cursor" 2>"$err"); rc=$?
+    page=$(collect_threads_page "$cursor" "${1:-}" 2>"$err"); rc=$?
     if [ "$rc" -ne 0 ]; then cat "$err" >&2; rm -f "$err"; return 1; fi
     if ! conn=$(jq -ce "$shape" <<<"$page" 2>/dev/null); then
       jq -r '.errors[]?.message // empty' <<<"$page" >&2 2>/dev/null || :
@@ -716,7 +721,47 @@ list_threads() {
     printf 'pr-status: read fewer review threads than %s#%s reports\n' "$REPO" "$PR" >&2
     return 1
   }
-  printf '%s\n' "$all" | render_threads
+  if [[ "${1:-}" == status ]]; then
+    printf '%s\n' "$all"
+  else
+    printf '%s\n' "$all" | render_threads
+  fi
+}
+
+# Status normally has all the authors in one read. A truncated page is
+# evidence of neither a missing reply nor an empty discussion.
+complete_threads() {
+  local g all ids id pages notes
+  g=$(cat)
+  if jq -e '.data.repository.pullRequest.reviewThreads |
+      .totalCount != null and .totalCount != (.nodes | length)' <<<"$g" >/dev/null; then
+    all=$(list_threads status) || return 1
+    g=$(printf '%s\n' "$g" "$all" | jq -cn 'input as $g | input as $all | $g
+      | .data.repository.pullRequest.reviewThreads.nodes = $all') || return 1
+  fi
+  ids=$(jq -r '.data.repository.pullRequest.reviewThreads.nodes[]?
+    | select(.comments.totalCount != null and .comments.totalCount != (.comments.nodes | length))
+    | .id' <<<"$g") || return 1
+  if [[ -n "$ids" ]]; then
+    while IFS= read -r id; do
+      # shellcheck disable=SC2016  # GraphQL pagination variables
+      pages=$(gh_graphql --paginate --slurp -f id="$id" -f query='
+        query ThreadReplies($id:ID!, $endCursor:String) {
+          node(id:$id) { ... on PullRequestReviewThread {
+            comments(first:100, after:$endCursor) { totalCount pageInfo { hasNextPage endCursor }
+              nodes { databaseId author { login } path } }
+          } }
+        }') || return 1
+      notes=$(jq -ce 'select(all(.[]; (.errors // []) == []))
+        | map(.data.node.comments) | select(length > 0)
+        | (map(.totalCount) | unique) as $counts
+        | [.[].nodes[]] | select($counts == [length] and (unique_by(.databaseId) | length) == length)' \
+          <<<"$pages") || return 1
+      g=$(printf '%s\n' "$g" "$notes" | jq -cn --arg id "$id" 'input as $g | input as $notes | $g
+        | (.data.repository.pullRequest.reviewThreads.nodes[] | select(.id == $id).comments.nodes) = $notes') || return 1
+    done <<<"$ids"
+  fi
+  printf '%s\n' "$g"
 }
 
 # Nested <details> blocks are removed innermost first until nothing changes;
@@ -891,6 +936,8 @@ render() {
        "  sonar       : \(.sonar_new_issues) new issue(s) in the latest Quality Gate comment — not gating; read them before merging, a passed gate still lets them through"
      else empty end),
     "  threads     : \(.unresolved_threads) unresolved",
+    ((.unanswered_threads // [])[]
+       | "  reply in    : \(.threadId) (\(.path), \(.author)) — resolved without a reply"),
     ((.review_body_findings // [])[]
        | "  review body : \(.author) \(.sections | map("\(.count) \(.kind)") | join(", ")) comment(s) outside threads (review \(.review_id), commit \((.commit // "")[0:7]))\(if .answered then " — answered after the review" else "" end)"),
     (if .unanswered_comments > 0 then
@@ -1143,6 +1190,8 @@ snapshot() {
 
   g=$(printf '%s\n' "$g" | complete_contexts) || die "status contexts are incomplete or changed while reading"
   g=$(printf '%s\n' "$g" | complete_reviews) || die "the pull request has more than 50 reviews and the rest could not be read"
+
+  g=$(printf '%s\n' "$g" | complete_threads) || die "review threads or replies could not be read in full"
 
   base=$(jq -r '.data.repository.pullRequest.baseRefName // "main"' <<<"$g")
 
