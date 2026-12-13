@@ -33,7 +33,7 @@
 #   1  NOT READY / missing DCO / unsigned — no signature, or the commit aborted with hooks
 #                     already ruled out by the --no-verify retry
 #   2  INCONCLUSIVE — --config-only cannot answer from the config alone
-#   3  USAGE        — not a git repository / bad arguments
+#   3  USAGE        — not a git repository / bad arguments / incomplete history
 
 # SPDX-License-Identifier: MIT
 # SPDX-FileCopyrightText: Lufox Digital GmbH
@@ -112,27 +112,50 @@ git rev-parse --git-dir >/dev/null 2>&1 || { echo "not a git repository: $REPO_D
 # object, `^gpgsig` also matches a message *body* line that starts with
 # `gpgsig`, which reports an unsigned commit as signed.
 commit_carries_signature() {
-    git cat-file commit "$1" 2>/dev/null | sed -n '1,/^$/p' | grep -E '^gpgsig(-sha256)? ' >/dev/null
+    local oid="$1"
+    git cat-file commit "$oid" 2>/dev/null | sed -n '1,/^$/p' | grep -E '^gpgsig(-sha256)? ' >/dev/null
+}
+
+# Git passes a location when the push names a URL. Never supply that
+# string as a ref pattern. Only a unique configured push URL can identify
+# which tracking refs to exclude. Otherwise inspect all remaining history.
+tracking_remote() {
+    local destination="$1" names name urls match=""
+    names=$(git remote) || return 3
+    if grep -Fx -- "$destination" <<<"$names" >/dev/null; then
+        printf '%s\n' "$destination"
+        return 0
+    fi
+    while IFS= read -r name; do
+        [[ -n "$name" ]] || continue
+        urls=$(git remote get-url --push --all -- "$name") || return 3
+        grep -Fx -- "$destination" <<<"$urls" >/dev/null || continue
+        [[ -z "$match" ]] || return 0
+        match="$name"
+    done <<<"$names"
+    printf '%s\n' "$match"
 }
 
 # Resolve the endpoints before walking them. A failed walk must never look
 # like an empty push. Read raw authors so mailmap cannot rewrite the DCO.
 check_outgoing() {
-    local base="$1" tip="$2" commits oid author trailers failed=0
-    local -a exclude=()
-    # Inspect the original objects sent over the wire, even when a local
-    # replacement changes the log, the signature or the parent chain.
-    local -x GIT_NO_REPLACE_OBJECTS=1
+    local base="$1" tip="$2" commits oid author trailers shallow failed=0
+    shallow=$(git rev-parse --is-shallow-repository) || return 3
+    if [[ "$shallow" != false ]]; then
+        say "Incomplete history. Restore full history with git fetch --unshallow before retrying."
+        return 3
+    fi
     tip=$(git rev-parse --verify --end-of-options "${tip}^{commit}") || return 3
+    local -a revisions=("$tip")
     if [[ -z "$PUSH_REMOTE" || ! "$base" =~ ^0+$ ]]; then
         base=$(git rev-parse --verify --end-of-options "${base}^{commit}") || return 3
-        exclude+=("^$base")
+        revisions+=("^$base")
     fi
-    if [[ -n "$PUSH_REMOTE" ]]; then
+    if [[ -n "$tracking" ]]; then
         # A rebase can introduce upstream commits on an existing branch.
-        exclude+=(--not --remotes="$PUSH_REMOTE")
+        revisions+=(--not --remotes="$tracking")
     fi
-    commits=$(git rev-list "$tip" "${exclude[@]}") || return 3
+    commits=$(git rev-list "${revisions[@]}") || return 3
     [[ -n "$commits" ]] || return 0
     while IFS= read -r oid; do
         if ! commit_carries_signature "$oid"; then
@@ -149,11 +172,17 @@ check_outgoing() {
     return "$failed"
 }
 
+# Inspect original objects even if replacements alter the parents or signature.
+tracking=""
+if [[ -n "$RANGE_BASE" || -n "$PUSH_REMOTE" ]]; then
+    export GIT_NO_REPLACE_OBJECTS=1
+fi
 if [[ -n "$RANGE_BASE" ]]; then
     check_outgoing "$RANGE_BASE" "$RANGE_TIP"
     exit $?
 fi
 if [[ -n "$PUSH_REMOTE" ]]; then
+    tracking=$(tracking_remote "$PUSH_REMOTE") || exit 3
     while read -r _local_ref local_oid remote_ref remote_oid; do
         [[ "$remote_ref" == refs/heads/* && ! "$local_oid" =~ ^0+$ ]] || continue
         check_outgoing "$remote_oid" "$local_oid" || exit $?

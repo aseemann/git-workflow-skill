@@ -194,6 +194,8 @@ git -C "$repo" commit -q --allow-empty -S -m "chore: repeated trailer" \
 "$SCRIPT" --repo "$repo" --check-range HEAD~1 HEAD --quiet
 check "duplicate author sign-offs fail" 1 "$?"
 zero=0000000000000000000000000000000000000000
+url=https://example.invalid/team/repo.git
+git -C "$repo" remote add origin "$url"
 git -C "$repo" update-ref refs/remotes/origin/main "$base"
 printf 'refs/heads/good %s refs/heads/good %s\n' "$good" "$zero" |
     "$SCRIPT" --repo "$repo" --check-push origin --quiet
@@ -216,6 +218,45 @@ git -C "$repo" commit -q --allow-empty -S -s -m "chore: rebased"
 printf 'refs/heads/topic %s refs/heads/topic %s\n' "$(git -C "$repo" rev-parse HEAD)" "$good" |
     "$SCRIPT" --repo "$repo" --check-push origin --quiet
 check "a rebase excludes upstream commits already on this remote" 0 "$?"
+topic=$(git -C "$repo" rev-parse HEAD)
+check_destination() {
+    local destination="$1" expected="$2" label="$3"
+    printf 'refs/heads/topic %s refs/heads/topic %s\n' "$topic" "$good" |
+        "$SCRIPT" --repo "$repo" --check-push "$destination" --quiet
+    check "$label" "$expected" "$?"
+}
+check_destination "$url" 0 "the exact push URL uses the same history as origin"
+printf 'refs/heads/good %s refs/heads/good %s\n' "$good" "$zero" |
+    "$SCRIPT" --repo "$repo" --check-push https://example.invalid/unknown --quiet
+check "a new branch at an unknown URL checks its complete history" 0 "$?"
+check_destination '*' 1 "an unknown destination cannot become a tracking ref glob"
+git -C "$repo" remote add mirror "$url"
+check_destination "$url" 1 "an ambiguous URL cannot borrow one remote's history"
+check_destination origin 0 "an explicit remote takes precedence over URL aliases"
+git -C "$repo" remote set-url --push mirror https://example.invalid/mirror.git
+check_destination "$url" 0 "a fetch-only alias is not a second push destination"
+
+# The old base and signed tip both resolve, but the unsigned middle commit
+# is missing from this walk. A shallow clone must never certify the range.
+shallow="$WORK/shallow"
+git clone -q --depth=1 --no-local "$repo" "$shallow" || exit 1
+git -C "$shallow" fetch -q --depth=1 origin "$base" || exit 1
+check "the fixture has limited history" true "$(git -C "$shallow" rev-parse --is-shallow-repository)"
+git -C "$shallow" cat-file -e "$base^{commit}" || exit 1
+git -C "$shallow" cat-file -e "$topic^{commit}" || exit 1
+out=$("$SCRIPT" --repo "$shallow" --check-range "$base" "$topic" 2>&1)
+check "a shallow walk cannot certify outgoing history" 3 "$?"
+check "the diagnostic explains how to restore history" 1 "$(grep -c -- '--unshallow' <<<"$out")"
+printf 'refs/heads/topic %s refs/heads/topic %s\n' "$topic" "$base" |
+    "$SCRIPT" --repo "$shallow" --check-push origin --quiet
+check "a shallow push needs full history too" 3 "$?"
+printf '(delete) %s refs/heads/topic %s\n' "$zero" "$base" |
+    "$SCRIPT" --repo "$shallow" --check-push origin --quiet
+check "a deletion in a shallow clone needs no walk" 0 "$?"
+git -C "$shallow" fetch -q --unshallow origin || exit 1
+"$SCRIPT" --repo "$shallow" --check-range "$base" "$topic" --quiet
+check "full history exposes the unsigned intermediate commit" 1 "$?"
+
 git -C "$repo" replace "$upstream" "$good"
 "$SCRIPT" --repo "$repo" --check-range "$base" "$upstream" --quiet
 check "a local replacement cannot stand in for the object being pushed" 1 "$?"
