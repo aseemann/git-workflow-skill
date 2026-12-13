@@ -836,6 +836,13 @@ def blanket_git_add(cmd: str, cwd: str = "", untracked=_untracked_files) -> str 
             tokens = rest.split()
         options = [t for t in tokens if t.startswith("-")]
         operands = [t for t in tokens if not t.startswith("-")]
+        # `-n` / `--dry-run` only lists what would be staged. Upper-case `-N`
+        # (intent to add) does write to the index and stays gated.
+        if any(
+            o == "--dry-run" or (not o.startswith("--") and "n" in o[1:])
+            for o in options
+        ):
+            continue
         blanket = any(
             o in {"-A", "--all", "--no-ignore-removal"} for o in options
         ) or any(o in _WHOLE_TREE for o in operands)

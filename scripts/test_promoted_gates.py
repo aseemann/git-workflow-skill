@@ -154,6 +154,24 @@ class BlanketGitAdd(unittest.TestCase):
             "deny", decision(self._run("DESTRUCTIVE_GIT_GATE_OFF=1 git add -A"))
         )
 
+    def test_dry_run_stages_nothing_and_passes(self) -> None:
+        Path(self.repo, "stray.txt").write_text("junk\n")
+        for command in ("git add -A --dry-run", "git add -An", "git add -n ."):
+            with self.subTest(command=command):
+                self.assertNotEqual("deny", decision(self._run(command)))
+
+    def test_dry_run_does_not_cover_a_later_real_add(self) -> None:
+        Path(self.repo, "stray.txt").write_text("junk\n")
+        out = self._run("git add -A --dry-run && git add -A")
+        self.assertEqual("deny", decision(out))
+        self.assertIn("stray.txt", out)
+
+    def test_intent_to_add_is_no_dry_run(self) -> None:
+        # -N (intent to add) puts every untracked path into the index; only a
+        # lower-case n means --dry-run.
+        Path(self.repo, "stray.txt").write_text("junk\n")
+        self.assertEqual("deny", decision(self._run("git add -N .")))
+
 
 class GitReadDirectory(unittest.TestCase):
     """A measurement that does not say which repository it measured."""
