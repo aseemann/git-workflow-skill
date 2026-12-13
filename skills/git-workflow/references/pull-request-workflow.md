@@ -64,7 +64,8 @@ Renovate note cannot push its own pull request off the auto-merge rung.
 
 CodeRabbit review bodies are a fourth channel. Some findings are not posted as
 threads at all: the review body carries them in a section labelled
-`Additional comments: N` or `Outside diff range comments (N)`, each with a
+`Additional comments: N`, `Outside diff range comments (N)` or the heading
+`### Outside the diff (N)`, each with a
 file, a line range and a severity. They never appear in
 `reviewThreads`, so `threads: 0 unresolved` says nothing about them.
 `pr-status.sh` reads every CodeRabbit review of the pull request, not only the

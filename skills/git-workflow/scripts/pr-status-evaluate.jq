@@ -470,12 +470,15 @@
     | ([($p.allReviews // $p.reviews.nodes)[]?
        | select((.author.login // "") | test("^coderabbitai"; "i"))
        | select((.author.__typename // "Bot") == "Bot")
-       # Two shapes carry the label: a <summary> ("🔇 Additional comments: 2")
-       # and a bold Markdown line inside a CAUTION quote ("**⚠️ Outside diff
-       # range comments (1)**"), measured on netresearch/coding_agent_cli_toolset#187.
-       | ([(.body // "") | (scan("<summary>(.*?)</summary>"), scan("\\*\\*([^*\\n]*)\\*\\*"))
-           | .[0] | gsub("<[^>]*>"; "")
-           | capture("(?<kind>Additional|Outside diff range) comments(:\\s*|\\s*\\()(?<n>[0-9]+)\\)?\\s*$")
+       # Older layouts use an HTML summary or bold text. The v1 findings
+       # layout puts the count in a Markdown heading (vault#648). Keep
+       # the existing section kind in JSON for consumers of the report.
+       | ([(.body // "") |
+           (((scan("<summary>(.*?)</summary>"), scan("\\*\\*([^*\\n]*)\\*\\*"))
+             | .[0] | gsub("<[^>]*>"; "")
+             | capture("(?<kind>Additional|Outside diff range) comments(:\\s*|\\s*\\()(?<n>[0-9]+)\\)?\\s*$")),
+            (split("\n")[] | capture("^### Outside the diff \\((?<n>[0-9]+)\\)\\s*$")
+             | .kind = "Outside diff range"))
            | {kind: (.kind | ascii_downcase), count: (.n | tonumber)}
            | select(.count > 0)]) as $sections
        | select(($sections | length) > 0)
