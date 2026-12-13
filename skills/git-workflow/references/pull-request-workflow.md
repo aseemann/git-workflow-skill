@@ -64,7 +64,8 @@ Renovate note cannot push its own pull request off the auto-merge rung.
 
 CodeRabbit review bodies are a fourth channel. Some findings are not posted as
 threads at all: the review body carries them in a section labelled
-`Additional comments: N` or `Outside diff range comments (N)`, each with a
+`Additional comments: N`, `Outside diff range comments (N)` or the heading
+`### Outside the diff (N)`, each with a
 file, a line range and a severity. They never appear in
 `reviewThreads`, so `threads: 0 unresolved` says nothing about them.
 `pr-status.sh` reads every CodeRabbit review of the pull request, not only the
@@ -77,6 +78,16 @@ each, then say in a PR comment what was done; that comment clears the rung. A
 comment that is only a bot command (`@coderabbitai review`) or the `Self-review:`
 attestation does not count as that answer.
 `Nitpick comments` are not counted.
+
+A resolved thread can still need a reply. On GitHub, `unanswered_threads`
+lists the thread ID, original comment ID, author, path and outdated flag.
+Reply there with the fixing commit or the reason for declining the change.
+A separate PR comment cannot clear a thread. A response from the author or
+the viewer counts, including on an outdated diff. Their own opening notes
+need no acknowledgement.
+
+A clean GitHub rollup can arrive while a reviewer or a check is still
+pending. Wait for those results before enabling auto-merge or enqueueing.
 
 Measured on a 40-PR rollout that did not have it: **183 of 370 shell calls
 were PR-status probing**, the rulesets endpoint was queried exactly once, and

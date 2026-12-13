@@ -143,6 +143,23 @@ case_() {
 
 echo "pr-status.sh: findings in a CodeRabbit review body, outside threads"
 
+# The v1 heading from vault#648. The fixture stops before the finding details.
+VAULT_HEAD=e3c8df4b7cec2c2a151618697d75a2c59ce7153e
+VAULT_LINE='  review body : coderabbitai 1 outside diff range comment(s) outside threads (review 6315425297, commit e3c8df4)'
+stub vault-648.json "$VAULT_HEAD" '[]'
+case_ "a numbered Outside the diff heading needs an answer" address-comments \
+      '[{"review_id":6315425297,"commit7":"e3c8df4","count":1,"answered":false}]' "$VAULT_LINE"
+stub vault-648.json "$VAULT_HEAD" '[["someone", "2026-12-12T21:05:00Z", "Fixed the rollback"]]'
+case_ "a substantive response clears the new heading" merge \
+      '[{"review_id":6315425297,"commit7":"e3c8df4","count":1,"answered":true}]' "$VAULT_LINE — answered after the review"
+stub vault-648.json "$VAULT_HEAD" '[]' 'coderabbitai'
+case_ "a user copying the new bot heading does not block" merge '[]' -
+stub vault-648.json "$VAULT_HEAD" '[]'
+jq '.data.repository.pullRequest.reviews.nodes[0].body="### Outside the diff (0)\nExample: ### Outside the diff (1)"' \
+    "$STUB_DIR/graphql.json" > "$STUB_DIR/zero.json"
+cp "$STUB_DIR/zero.json" "$STUB_DIR/graphql.json"
+case_ "zero and a prose example are not findings" merge '[]' -
+
 # The moodle-docker#109 finding as reported while unanswered.
 UNANSWERED_109='[{"review_id":5879112466,"commit7":"6206543","count":1,"answered":false}]'
 LINE_109='  review body : coderabbitai 1 additional comment(s) outside threads (review 5879112466, commit 6206543)'
@@ -235,5 +252,5 @@ for mode in missing short; do
   fi
 done
 
-[[ "$ran" == 14 ]] || { echo "  FAIL ran $ran of 14 cases"; fail=1; }
+[[ "$ran" == 18 ]] || { echo "  FAIL ran $ran of 18 cases"; fail=1; }
 exit "$fail"

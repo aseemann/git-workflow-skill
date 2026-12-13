@@ -1,0 +1,13 @@
+{
+  "reviews": [
+    {
+      "body": "<!-- coderabbit-ai-generated:v1 -->\n\n<!-- actionable-findings-layout:v1 -->\n\n### Outside the diff (1)\n\n",
+      "commit_id": "e3c8df4b7cec2c2a151618697d75a2c59ce7153e",
+      "html_url": "https://github.com/lufox-digital/t3x-nr-vault/pull/648#pullrequestreview-6315425297",
+      "id": 6315425297,
+      "login": "coderabbitai[bot]",
+      "submitted_at": "2026-12-12T21:04:40Z",
+      "type": "Bot"
+    }
+  ]
+}

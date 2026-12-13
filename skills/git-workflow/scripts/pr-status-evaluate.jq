@@ -271,6 +271,17 @@
     | (if $author_is_bot and $viewer != "" then [$viewer]
        elif $viewer != "" then [$author, $viewer]
        else [$author] end) as $responders
+    # Resolve and reply are separate mutations. A thread closed by the
+    # author still needs an answer there, even after its diff went stale.
+    | ([$p.reviewThreads.nodes[]?
+        | select(.isResolved == true)
+        | .comments.nodes as $notes
+        | select(($notes | length) > 0)
+        | select(($notes[0].author.login // "") | IN($responders[]) | not)
+        | select(any($notes[1:][]; (.author.login // "") | IN($responders[])) | not)
+        | {threadId:.id, commentId:$notes[0].databaseId,
+           author:$notes[0].author.login, path:$notes[0].path, outdated:.isOutdated}
+       ]) as $unanswered_threads
     | (([$p.comments.nodes[]? | select(.author.login | IN($responders[])) | .createdAt] | max) // "") as $responder_last_comment
     # An answer to review-body findings (see $review_body_findings) must be
     # about them. A comment that only asks a bot to review again
@@ -470,12 +481,15 @@
     | ([($p.allReviews // $p.reviews.nodes)[]?
        | select((.author.login // "") | test("^coderabbitai"; "i"))
        | select((.author.__typename // "Bot") == "Bot")
-       # Two shapes carry the label: a <summary> ("🔇 Additional comments: 2")
-       # and a bold Markdown line inside a CAUTION quote ("**⚠️ Outside diff
-       # range comments (1)**"), measured on netresearch/coding_agent_cli_toolset#187.
-       | ([(.body // "") | (scan("<summary>(.*?)</summary>"), scan("\\*\\*([^*\\n]*)\\*\\*"))
-           | .[0] | gsub("<[^>]*>"; "")
-           | capture("(?<kind>Additional|Outside diff range) comments(:\\s*|\\s*\\()(?<n>[0-9]+)\\)?\\s*$")
+       # Older layouts use an HTML summary or bold text. The v1 findings
+       # layout puts the count in a Markdown heading (vault#648). Keep
+       # the existing section kind in JSON for consumers of the report.
+       | ([(.body // "") |
+           (((scan("<summary>(.*?)</summary>"), scan("\\*\\*([^*\\n]*)\\*\\*"))
+             | .[0] | gsub("<[^>]*>"; "")
+             | capture("(?<kind>Additional|Outside diff range) comments(:\\s*|\\s*\\()(?<n>[0-9]+)\\)?\\s*$")),
+            (split("\n")[] | capture("^### Outside the diff \\((?<n>[0-9]+)\\)\\s*$")
+             | .kind = "Outside diff range"))
            | {kind: (.kind | ascii_downcase), count: (.n | tonumber)}
            | select(.count > 0)]) as $sections
        | select(($sections | length) > 0)
@@ -727,6 +741,7 @@
         commits_total: $commits_total,
         requested_reviewers: [$p.reviewRequests.nodes[]?.requestedReviewer|(.login // .slug)],
         unresolved_threads: ($unresolved|length),
+        unanswered_threads: $unanswered_threads,
         unanswered_comments: ($unanswered_comments|length),
         unanswered_human: ($unanswered_human|length),
         unanswered_by: ([$unanswered_comments[]|.author.login]|unique),
@@ -990,6 +1005,10 @@
          elif $s.unresolved_threads > 0 then
            {action:"resolve-threads", why:"\($s.unresolved_threads) unresolved review thread(s)",
             threads:$s.threads}
+         elif ($s.unanswered_threads|length) > 0 then
+           {action:"address-comments",
+            why:"\($s.unanswered_threads|length) resolved review thread(s) still need a direct reply",
+            threads:$s.unanswered_threads}
          # Below resolve-threads, which names a precise line and a thread id,
          # and above draft: a comment left unanswered is real work no matter
          # how the PR is parked. Human comments only — see $unanswered_human.
@@ -1450,6 +1469,12 @@
                  + (if ($s.checks.failing_other|length) > 0
                     then " — non-required red meanwhile: \($s.checks.failing_other|join(", ")); it decides nothing until the required ones conclude"
                     else "" end))}
+         # Even a CLEAN rollup can precede a requested review or an
+         # optional check. Do not hand pr-merge.sh a merge verdict yet.
+         elif $s.mergeState == "CLEAN" and ($s.requested_reviewers|length) > 0 then
+           {action:"await-review", why:"review requested from \($s.requested_reviewers|join(", "))"}
+         elif $s.mergeState == "CLEAN" and $s.checks.pending > 0 then
+           {action:"wait", why:"\($s.checks.pending) check(s) still running"}
          # Every failure rung above sits higher than merge; the not-started
          # fall-through is the one path that can arrive here with a red row.
          # GitHub does not report CLEAN with a red row, so this only guards an

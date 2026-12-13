@@ -17,6 +17,7 @@ SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/skills/git-workflow/scr
 STUB_DIR="$(mktemp -d)"
 trap 'rm -rf "$STUB_DIR"' EXIT
 
+readonly ADDRESS_COMMENTS="address-comments"
 fail=0
 check() { # check <name> <expected> <actual>
     if [ "$2" = "$3" ]; then
@@ -50,6 +51,8 @@ make_stub() {
 for a in "\$@"; do
   case "\$a" in
     repos/*/rules/branches/*) cat "$STUB_DIR/rules.json"; exit 0 ;;
+    *ThreadReplies*) cat "$STUB_DIR/replies.json"; exit 0 ;;
+    *ReviewThreadsPage*) cat "$STUB_DIR/threads.json"; exit 0 ;;
   esac
 done
 cat "$STUB_DIR/graphql.json"
@@ -97,7 +100,7 @@ echo "Case 1: a maintainer comment newer than the last word of the author"
 COMMENTS_JSON='[{"author":"author","createdAt":"2026-08-01T10:00:00Z"},
                 {"author":"linawolf","createdAt":"2026-08-02T10:00:00Z"}]' make_stub
 out="$(run)"
-check   "NEXT is address-comments" "address-comments" "$(action)"
+check   "NEXT is address-comments" "$ADDRESS_COMMENTS" "$(action)"
 contains "report names the commenter" "1 unanswered (linawolf)" "$out"
 
 echo "Case 2: the author answered afterwards"
@@ -125,7 +128,7 @@ contains "the App comment is still visible" "bots only, not gating" "$out"
 
 echo "Case 4: the author never commented at all"
 COMMENTS_JSON='[{"author":"jaapio","createdAt":"2026-08-02T10:00:00Z"}]' make_stub
-check "silence by the author does not mean answered" "address-comments" "$(action)"
+check "silence by the author does not mean answered" "$ADDRESS_COMMENTS" "$(action)"
 
 echo "Case 5: an open review thread stays the more specific answer"
 COMMENTS_JSON='[{"author":"linawolf","createdAt":"2026-08-02T10:00:00Z"}]' make_stub
@@ -154,7 +157,7 @@ COMMENTS_JSON='[{"author":"renovate","type":"Bot","createdAt":"2026-09-18T10:00:
                 {"author":"CybotTM","createdAt":"2026-09-18T12:00:00Z"}]' make_stub
 out="$(run)"
 check "the viewer is the answering party on a bot PR" "merge" "$(action)"
-lacks "and the rung is not reported"                  "address-comments" "$out"
+lacks "and the rung is not reported"                  "$ADDRESS_COMMENTS" "$out"
 
 echo "Case 6b: a third party speaks after the viewer on that same bot PR"
 # The guarantee the fix must NOT break: somebody else commenting after my last
@@ -164,7 +167,7 @@ COMMENTS_JSON='[{"author":"renovate","type":"Bot","createdAt":"2026-09-18T10:00:
                 {"author":"CybotTM","createdAt":"2026-09-18T12:00:00Z"},
                 {"author":"linawolf","createdAt":"2026-09-18T13:00:00Z"}]' make_stub
 out="$(run)"
-check    "a later human comment still gates" "address-comments" "$(action)"
+check    "a later human comment still gates" "$ADDRESS_COMMENTS" "$(action)"
 contains "and names who wrote it"            "linawolf" "$out"
 
 echo "Case 6c: bot author, viewer unknown - the old behaviour is kept"
@@ -174,7 +177,7 @@ echo "Case 6c: bot author, viewer unknown - the old behaviour is kept"
 AUTHOR_JSON='{"login":"renovate","__typename":"Bot"}' \
 COMMENTS_JSON='[{"author":"renovate","type":"Bot","createdAt":"2026-09-18T10:00:00Z"},
                 {"author":"CybotTM","createdAt":"2026-09-18T12:00:00Z"}]' make_stub
-check "no viewer means the author is the responder again" "address-comments" "$(action)"
+check "no viewer means the author is the responder again" "$ADDRESS_COMMENTS" "$(action)"
 
 echo "Case 7: a fork PR finished by the maintainer, whose author never commented (#308)"
 # The author is a person, so $responder stays the author - and that author has
@@ -187,7 +190,7 @@ COMMENTS_JSON='[{"author":"CybotTM","createdAt":"2026-09-18T20:06:00Z"},
                 {"author":"CybotTM","createdAt":"2026-09-18T20:22:00Z"}]' make_stub
 out="$(run)"
 check "my own comments cannot be unanswered" "merge" "$(action)"
-lacks "and the rung is not reported"         "address-comments" "$out"
+lacks "and the rung is not reported"         "$ADDRESS_COMMENTS" "$out"
 
 echo "Case 7b: the contributor answers on that same fork PR"
 # The guarantee the fix must NOT break, in the other direction: a word from
@@ -196,7 +199,7 @@ VIEWER_LOGIN=CybotTM \
 COMMENTS_JSON='[{"author":"CybotTM","createdAt":"2026-09-18T20:06:00Z"},
                 {"author":"alonsoburon","createdAt":"2026-09-18T21:00:00Z"}]' make_stub
 out="$(run)"
-check    "a contributor reply still gates" "address-comments" "$(action)"
+check    "a contributor reply still gates" "$ADDRESS_COMMENTS" "$(action)"
 contains "and names who wrote it"          "alonsoburon" "$out"
 
 echo "Case 8: a third party on a fork PR whose author never commented, answered by the viewer (#426)"
@@ -212,7 +215,7 @@ COMMENTS_JSON='[{"author":"LeoniePhiline","createdAt":"2026-10-27T10:00:00Z"},
                 {"author":"CybotTM","createdAt":"2026-10-28T09:00:00Z"}]' make_stub
 out="$(run)"
 check "the viewer's answer counts as the last word" "merge" "$(action)"
-lacks "and the rung is not reported"               "address-comments" "$out"
+lacks "and the rung is not reported"               "$ADDRESS_COMMENTS" "$out"
 
 echo "Case 8b: the third party writes again after the viewer's answer"
 # The guarantee the fix must NOT break: a later third-party comment gates again.
@@ -221,8 +224,64 @@ COMMENTS_JSON='[{"author":"LeoniePhiline","createdAt":"2026-10-27T10:00:00Z"},
                 {"author":"CybotTM","createdAt":"2026-10-28T09:00:00Z"},
                 {"author":"LeoniePhiline","createdAt":"2026-10-28T11:00:00Z"}]' make_stub
 out="$(run)"
-check    "a newer third-party comment still gates" "address-comments" "$(action)"
+check    "a newer third-party comment still gates" "$ADDRESS_COMMENTS" "$(action)"
 contains "and only that one is counted"            "1 unanswered (LeoniePhiline)" "$out"
+
+echo "Resolved reviews still need a reply in the thread"
+update_pr() {
+    local expression="$1"
+    jq ".data.repository.pullRequest |= ($expression)" "$STUB_DIR/graphql.json" > "$STUB_DIR/updated.json"
+    cp "$STUB_DIR/updated.json" "$STUB_DIR/graphql.json"
+}
+COMMENTS_JSON='[{"author":"author","createdAt":"2026-12-01T10:00:00Z"}]' make_stub
+update_pr '.reviewThreads = {totalCount:1,nodes:[{id:"thread1",isResolved:true,isOutdated:true,
+    comments:{totalCount:1,nodes:[{databaseId:42,author:{login:"reviewer"},path:"a.php"}]}}]}'
+check "resolution plus a top-level answer is insufficient" "$ADDRESS_COMMENTS" "$(action)"
+contains "a reply can target the printed thread" "thread1" "$(run)"
+update_pr '.reviewThreads.nodes[0].comments |= (.totalCount=2 | .nodes+=[{author:{login:"coderabbitai"}}])'
+check "a bot follow-up is not an answer" "$ADDRESS_COMMENTS" "$(action)"
+update_pr '.reviewThreads.nodes[0].comments |= (.totalCount=3 | .nodes+=[{author:{login:"author"}}])'
+check "an in-thread reply clears the gate" "merge" "$(action)"
+update_pr '.reviewThreads.nodes[0].isResolved=false'
+check "a reply alone cannot resolve an open thread" "resolve-threads" "$(action)"
+update_pr '.reviewThreads.nodes[0] |= (.isResolved=true | .comments={totalCount:1,nodes:[{author:{login:"author"}}]})'
+check "authors need not reply to their own note" "merge" "$(action)"
+
+no_verdict() {
+    local label="$1" rc=0 output
+    output=$(PATH="$STUB_DIR:$PATH" "$SCRIPT" -R o/r 1 --json 2>/dev/null) || rc=$?
+    check "$label fails closed" "2" "$rc"
+    check "$label returns no verdict" "" "$output"
+}
+
+echo "Read threads and replies beyond the initial window"
+update_pr '.reviewThreads.nodes[0].comments.nodes[0].author.login="reviewer" |
+    .reviewThreads.nodes[0].comments.totalCount=2'
+cat > "$STUB_DIR/replies.json" <<'JSON'
+[{"data":{"node":{"comments":{"totalCount":2,"nodes":[{"databaseId":1,"author":{"login":"reviewer"}}]}}}},
+ {"data":{"node":{"comments":{"totalCount":2,"nodes":[{"databaseId":2,"author":{"login":"author"}}]}}}}]
+JSON
+check "a direct answer from a later page counts" "merge" "$(action)"
+printf '%s\n' '[]' > "$STUB_DIR/replies.json"
+no_verdict "a truncated reply feed"
+printf '%s\n' '[{"data":{"node":{"comments":{"totalCount":1,"nodes":[{"databaseId":1}]}}}}]' > "$STUB_DIR/replies.json"
+no_verdict "a reply count that changed after the initial snapshot"
+update_pr '.reviewThreads.nodes[0].comments.totalCount=1 |
+    .reviewThreads.pageInfo={hasNextPage:false,endCursor:null}'
+cp "$STUB_DIR/graphql.json" "$STUB_DIR/threads.json"
+update_pr '.reviewThreads.nodes=[]'
+check "a missing initial thread is recovered and gates" "$ADDRESS_COMMENTS" "$(action)"
+
+update_pr '.reviewThreads.totalCount=2'
+no_verdict "a thread count that changed after the initial snapshot"
+
+echo "A clean rollup is not an instruction to arm auto-merge"
+COMMENTS_JSON='[]' make_stub
+update_pr '.reviewRequests.nodes=[{requestedReviewer:{login:"reviewer"}}]'
+check "an outstanding request on a clean PR still waits" "await-review" "$(action)"
+update_pr '.reviewRequests.nodes=[] | .commits.nodes[0].commit.statusCheckRollup.contexts.nodes +=
+    [{"__typename":"CheckRun","name":"optional","status":"IN_PROGRESS","conclusion":null}]'
+check "an optional check is still running" "wait" "$(action)"
 
 [ "$fail" = "0" ] && echo "All cases passed." || echo "FAILURES"
 exit "$fail"

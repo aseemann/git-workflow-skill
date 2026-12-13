@@ -454,6 +454,14 @@ out=$(run --wait --dry-run); rc=$?
 check "exit code" "1" "$rc"
 check "no sleep" "" "$(sleeps)"
 
+echo "case 21: a resolved thread missing its reply must never arm auto-merge"
+reset
+st status.json address-comments 'reply in thread1' false null OPEN '"checks_settled": true'
+out=$(run --wait --self-reviewed); rc=$?
+check "stop for a reply" "1" "$rc"
+check "no merge or enqueue request" "0" "$(merges)"
+check "no self-review attestation" "0" "$(grep -c '^pr comment' "$STUB_DIR/calls.log" || :)"
+
 if [ "$fail" -eq 0 ]; then
     echo "all pass"
 else

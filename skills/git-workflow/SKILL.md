@@ -29,7 +29,8 @@ Releases: `github-release`. BLOCKED-PR diagnosis: `github-project`.
 5. **No edits to installed skill/plugin cache paths** (`~/.claude/skills/`, `~/.claude/plugins/cache/`, `**/.bare/**`) — always the repo worktree, verified by `pwd`.
 6. **Force-push only with `--force-with-lease`** — never plain `--force`.
 7. **Commit before rebase** — `add → commit → fetch → rebase → push` (a dirty tree aborts it).
-8. **No editorializing** — state what changed, not how good it is (`references/no-editorializing.md`).
+8. **Before each push** run `scripts/signing-preflight.sh --check-range origin/main HEAD` with the actual base and tip. Every outgoing commit needs a signature and an author-matched DCO sign-off. See `references/commit-conventions.md`.
+9. **No editorializing** — state what changed, not how good it is (`references/no-editorializing.md`).
 
 ## Reference Files
 
